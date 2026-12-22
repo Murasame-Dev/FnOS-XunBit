@@ -5,12 +5,13 @@ import {
   PlayIcon,
   PlusIcon,
   RefreshCwIcon,
+  ScrollTextIcon,
   SettingsIcon,
   Trash2Icon,
 } from "lucide-react"
 import { toast } from "sonner"
 
-import { api, type Session, type Settings, type Status, type StreamPayload, type Task } from "@/lib/api"
+import { api, type DirMap, type LogItem, type Session, type Settings, type Status, type StreamPayload, type Task } from "@/lib/api"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { useTheme } from "@/components/theme-provider"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -78,7 +79,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
-type View = "tasks" | "add" | "settings"
+type View = "tasks" | "add" | "settings" | "logs"
 
 function formatBytes(value: number) {
   if (!value) return "0 B"
@@ -234,6 +235,12 @@ export default function App() {
                       <span>设置</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton isActive={view === "logs"} onClick={() => setView("logs")}>
+                      <ScrollTextIcon />
+                      <span>日志</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
                 </SidebarMenu>
               </SidebarGroupContent>
             </SidebarGroup>
@@ -252,7 +259,7 @@ export default function App() {
             <SidebarTrigger />
             <div className="flex min-w-0 flex-1 flex-col">
               <h1 className="truncate text-base font-medium">
-                {view === "tasks" ? "下载任务" : view === "add" ? "添加任务" : "连接设置"}
+                {view === "tasks" ? "下载任务" : view === "add" ? "添加任务" : view === "logs" ? "运行日志" : "连接设置"}
               </h1>
               <p className="truncate text-xs text-muted-foreground">
                 ANI-RSS 把这里当作 qBittorrent 使用
@@ -310,6 +317,7 @@ export default function App() {
                 }}
               />
             ) : null}
+            {view === "logs" ? <LogsView /> : null}
             {view === "settings" && settings ? (
               <SettingsView
                 settings={settings}
@@ -697,14 +705,16 @@ function SettingsView({
     path_map_from: settings.path_map_from,
     path_map_to: settings.path_map_to,
   })
+  const [dirMaps, setDirMaps] = useState<DirMap[]>(settings.dir_maps || [])
   const [saving, setSaving] = useState(false)
+  const [sniffing, setSniffing] = useState(false)
   const [otp, setOtp] = useState("")
   const [verifying, setVerifying] = useState(false)
 
   async function save() {
     setSaving(true)
     try {
-      const saved = await api.saveSettings(form)
+      const saved = await api.saveSettings({ ...form, dir_maps: dirMaps })
       toast.success("设置已保存")
       if (saved.qbit_api_key) {
         toast.success(`新的 ApiKey：${saved.qbit_api_key}`)
@@ -967,6 +977,72 @@ function SettingsView({
                 onChange={(event) => setForm({ ...form, path_map_to: event.target.value })}
               />
             </Field>
+            <Field>
+              <div className="flex items-center justify-between gap-2">
+                <FieldLabel>原始目录映射</FieldLabel>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={sniffing}
+                  onClick={async () => {
+                    setSniffing(true)
+                    try {
+                      const payload = await api.sniffDirMaps()
+                      setDirMaps(payload.dir_maps)
+                      toast.success("已填入嗅探到的原始目录，保存设置后才会生效")
+                    } catch (error) {
+                      toast.error(error instanceof Error ? error.message : "嗅探失败")
+                    } finally {
+                      setSniffing(false)
+                    }
+                  }}
+                >
+                  {sniffing ? "嗅探中…" : "自动嗅探"}
+                </Button>
+              </div>
+              <FieldDescription>
+                默认不会自动配置。请先点「自动嗅探」填入原始目录，确认后再保存。保存后，提交任务时才会把原始路径转换成迅雷目录。
+              </FieldDescription>
+              <div className="flex flex-col gap-2">
+                {dirMaps.map((item, index) => (
+                  <div key={`${item.original}-${index}`} className="grid gap-2 md:grid-cols-[1fr_1fr_auto]">
+                    <Input
+                      value={item.original}
+                      placeholder="/vol1/团队文件/影视文件"
+                      onChange={(event) => {
+                        const next = [...dirMaps]
+                        next[index] = { ...item, original: event.target.value }
+                        setDirMaps(next)
+                      }}
+                    />
+                    <Input
+                      value={item.xunlei}
+                      placeholder="/存储空间1/团队文件/影视文件"
+                      onChange={(event) => {
+                        const next = [...dirMaps]
+                        next[index] = { ...item, xunlei: event.target.value }
+                        setDirMaps(next)
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setDirMaps(dirMaps.filter((_, current) => current !== index))}
+                    >
+                      删除
+                    </Button>
+                  </div>
+                ))}
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setDirMaps([...dirMaps, { original: "", xunlei: "" }])}
+                >
+                  添加映射
+                </Button>
+              </div>
+            </Field>
           </FieldGroup>
         </CardContent>
         <CardFooter>
@@ -993,7 +1069,7 @@ function SettingsView({
             ) : (
               status?.roots.map((root) => (
                 <span key={root.id} className="break-all">
-                  {root.alias || root.name}
+                  {(root.alias || root.name) + (root.real ? ` ← ${root.real}` : "")}
                 </span>
               ))
             )}
@@ -1001,6 +1077,103 @@ function SettingsView({
         </CardContent>
       </Card>
     </div>
+  )
+}
+
+function LogsView() {
+  const [items, setItems] = useState<LogItem[]>([])
+  const [source, setSource] = useState("")
+  const [loading, setLoading] = useState(true)
+
+  async function refresh() {
+    try {
+      const payload = await api.logs(source)
+      setItems(payload.items)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "读取日志失败")
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void refresh()
+    const timer = window.setInterval(() => void refresh(), 3000)
+    return () => window.clearInterval(timer)
+  }, [source])
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>运行日志</CardTitle>
+        <CardDescription>记录路径映射、迅雷接口调用和任务失败原因，便于排查下载问题。</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <div className="flex flex-wrap gap-2">
+          {[
+            ["", "全部"],
+            ["mapping", "路径映射"],
+            ["xunlei", "迅雷"],
+            ["task", "任务"],
+            ["move", "移动"],
+          ].map(([value, label]) => (
+            <Button
+              key={value || "all"}
+              size="sm"
+              variant={source === value ? "default" : "outline"}
+              onClick={() => setSource(value)}
+            >
+              {label}
+            </Button>
+          ))}
+          <Button size="sm" variant="outline" onClick={() => void refresh()}>
+            刷新
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              window.open("/api/ui/logs/download", "_blank")
+            }}
+          >
+            下载
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={async () => {
+              await api.clearLogs()
+              await refresh()
+            }}
+          >
+            清空
+          </Button>
+        </div>
+        <div className="max-h-[70vh] overflow-auto rounded-md border bg-muted/30 p-3 font-mono text-xs">
+          {loading ? (
+            <div className="text-muted-foreground">正在读取日志…</div>
+          ) : items.length === 0 ? (
+            <div className="text-muted-foreground">暂无日志</div>
+          ) : (
+            items.map((item, index) => (
+              <div key={`${item.time}-${index}`} className="border-b border-border/60 py-2 last:border-0">
+                <div className="flex flex-wrap gap-2 text-muted-foreground">
+                  <span>{item.time}</span>
+                  <span>{item.level}</span>
+                  <span>{item.source}</span>
+                </div>
+                <div className="mt-1 break-all">{item.message}</div>
+                {item.fields && Object.keys(item.fields).length > 0 ? (
+                  <pre className="mt-1 whitespace-pre-wrap break-all text-muted-foreground">
+                    {JSON.stringify(item.fields, null, 2)}
+                  </pre>
+                ) : null}
+              </div>
+            ))
+          )}
+        </div>
+      </CardContent>
+    </Card>
   )
 }
 

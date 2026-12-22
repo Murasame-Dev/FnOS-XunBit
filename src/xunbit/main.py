@@ -14,6 +14,8 @@ from xunbit.xunlei.client import XunleiError
 
 from xunbit.auth import PUBLIC_UI_PATHS, require_ui_auth
 from xunbit.config import get_settings
+from xunbit.eventlog import configure as configure_logs
+from xunbit.eventlog import info as log_info
 from xunbit.qbit.routes import router as qbit_router
 from xunbit.service import DownloadService
 from xunbit.store import Store
@@ -23,6 +25,8 @@ from xunbit.ui_routes import router as ui_router
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
+    configure_logs(settings.xunbit_data_dir)
+    log_info("app", "XunBit 已启动", listen=f"{settings.xunbit_host}:{settings.xunbit_port}")
     store = Store(settings.db_path)
     if not store.list_categories().get("ani-rss"):
         store.save_category("ani-rss", settings.default_save_path)

@@ -9,6 +9,19 @@ export type Status = {
   roots: { id: string; name: string; alias?: string; real?: string }[]
 }
 
+export type DirMap = {
+  original: string
+  xunlei: string
+}
+
+export type LogItem = {
+  time: string
+  level: string
+  source: string
+  message: string
+  fields?: Record<string, unknown>
+}
+
 export type Settings = {
   fnos_url: string
   fnos_user: string
@@ -26,6 +39,7 @@ export type Settings = {
   temp_path: string
   path_map_from: string
   path_map_to: string
+  dir_maps: DirMap[]
   port: number
 }
 
@@ -85,12 +99,19 @@ export const api = {
   rotateApiKey: () => request<{ qbit_api_key: string }>("/api/ui/apikey", { method: "POST" }),
   status: () => request<Status>("/api/ui/status"),
   settings: () => request<Settings>("/api/ui/settings"),
-  saveSettings: (payload: Record<string, string | boolean>) =>
+  saveSettings: (payload: Record<string, unknown>) =>
     request<Settings>("/api/ui/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
+  sniffDirMaps: () =>
+    request<{ dir_maps: DirMap[]; saved: boolean }>("/api/ui/dir-maps/sniff", {
+      method: "POST",
+    }),
+  logs: (source = "") =>
+    request<{ items: LogItem[] }>(`/api/ui/logs?limit=400${source ? `&source=${encodeURIComponent(source)}` : ""}`),
+  clearLogs: () => request<{ status: string }>("/api/ui/logs/clear", { method: "POST" }),
   verifyTwofa: (code: string, trustDevice = true) =>
     request<Status>("/api/ui/2fa/verify", {
       method: "POST",

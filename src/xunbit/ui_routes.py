@@ -5,7 +5,7 @@ import json
 from typing import Any
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
 from xunbit.auth import (
@@ -14,7 +14,9 @@ from xunbit.auth import (
     session_payload,
     set_session_cookie,
 )
+
 from xunbit.config import Settings, get_settings, reload_settings, save_settings
+from xunbit.eventlog import clear_logs, dump_text, info as log_info, list_logs
 from xunbit.fnos.client import FnosError, OTP_RE, parse_totp_secret
 from xunbit.security import hash_secret, new_api_key, verify_secret
 from xunbit.service import DownloadService
@@ -39,6 +41,7 @@ class SettingsPayload(BaseModel):
     temp_path: str = ""
     path_map_from: str = ""
     path_map_to: str = ""
+    dir_maps: list[dict[str, str]] = []
 
 
 class SetupPayload(BaseModel):
@@ -129,6 +132,7 @@ async def ui_settings(request: Request) -> dict[str, Any]:
         "temp_path": settings.temp_path,
         "path_map_from": settings.path_map_from,
         "path_map_to": settings.path_map_to,
+        "dir_maps": settings.dir_maps,
         "port": settings.xunbit_port,
     }
 
@@ -148,6 +152,14 @@ async def ui_save_settings(payload: SettingsPayload, request: Request) -> dict[s
             "temp_path": payload.temp_path,
             "path_map_from": payload.path_map_from,
             "path_map_to": payload.path_map_to,
+            "dir_maps": [
+                {
+                    "original": str(item.get("original") or "").strip(),
+                    "xunlei": str(item.get("xunlei") or "").strip(),
+                }
+                for item in payload.dir_maps
+                if str(item.get("original") or "").strip() and str(item.get("xunlei") or "").strip()
+            ],
         }
     )
     if payload.fnos_pass:
@@ -171,6 +183,7 @@ async def ui_save_settings(payload: SettingsPayload, request: Request) -> dict[s
     save_settings(settings)
     reload_settings()
     _service(request).apply_settings(get_settings())
+    log_info("settings", "设置已保存", dir_maps=get_settings().dir_maps)
     result = await ui_settings(request)
     if issued_key:
         result["qbit_api_key"] = issued_key
@@ -318,4 +331,34 @@ async def ui_pause(infohash: str, request: Request) -> dict[str, str]:
 @router.post("/tasks/{infohash}/delete")
 async def ui_delete(infohash: str, request: Request, delete_files: bool = False) -> dict[str, str]:
     await _service(request).delete([infohash.lower()], delete_files)
+    return {"status": "ok"}
+
+
+@router.post("/dir-maps/sniff")
+async def ui_sniff_dir_maps(request: Request) -> dict[str, Any]:
+    try:
+        maps = await _service(request).sniff_dir_maps()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"dir_maps": maps, "saved": False}
+
+
+@router.get("/logs")
+async def ui_logs(limit: int = 300, source: str = "", level: str = "") -> dict[str, Any]:
+    return {"items": list_logs(limit=max(1, min(limit, 2000)), source=source, level=level)}
+
+
+@router.get("/logs/download")
+async def ui_logs_download() -> PlainTextResponse:
+    return PlainTextResponse(
+        dump_text(),
+        headers={"Content-Disposition": "attachment; filename=xunbit.log"},
+        media_type="text/plain; charset=utf-8",
+    )
+
+
+@router.post("/logs/clear")
+async def ui_logs_clear() -> dict[str, str]:
+    clear_logs()
+    log_info("app", "日志已清空")
     return {"status": "ok"}

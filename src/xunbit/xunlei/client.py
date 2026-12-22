@@ -7,6 +7,8 @@ from urllib.parse import quote, urlencode
 
 import httpx
 
+from xunbit.eventlog import error as log_error
+from xunbit.eventlog import info as log_info
 from xunbit.fnos.client import FnosClient, FnosError
 
 UIAUTH_RE = re.compile(r'function uiauth\(value\)\{\s*return\s*"([^"]+)"')
@@ -155,6 +157,7 @@ class XunleiClient:
         segs = [part for part in path.replace("\\", "/").strip("/").split("/") if part]
         matched_root = None
         remaining = segs
+        matched_len = -1
         real_or_alias_path = "/" + "/".join(segs)
         for root in roots:
             params = root.get("params") or {}
@@ -167,24 +170,18 @@ class XunleiClient:
                 if not candidate:
                     continue
                 cand_segs = [part for part in candidate.strip("/").split("/") if part]
-                if cand_segs and segs[: len(cand_segs)] == cand_segs:
+                if cand_segs and segs[: len(cand_segs)] == cand_segs and len(cand_segs) > matched_len:
                     matched_root = root
                     remaining = segs[len(cand_segs) :]
-                    break
-                # Also allow matching by the last folder name of the root, e.g. downloads
-                if segs and cand_segs and segs[0] == cand_segs[-1]:
-                    matched_root = root
-                    remaining = segs[1:]
-                    break
-            if matched_root:
-                break
+                    matched_len = len(cand_segs)
 
         if not matched_root:
-            # Treat the first root as download root and append the requested relative path.
-            if not roots:
-                raise XunleiError(f"无法匹配保存路径: {path}")
-            matched_root = roots[0]
-            remaining = segs
+            available = []
+            for root in roots:
+                params = root.get("params") or {}
+                available.append((params.get("AliasPath") or root.get("name") or "").rstrip("/"))
+            log_error("mapping", "保存路径无法匹配迅雷下载根目录", path=path, roots=available)
+            raise XunleiError(f"无法匹配迅雷下载目录: {path}")
 
         current_id = matched_root["id"]
         current_alias = ((matched_root.get("params") or {}).get("AliasPath") or matched_root.get("name") or "").rstrip("/")
@@ -234,7 +231,17 @@ class XunleiClient:
         data = await self._post("/drive/v1/task", body)
         task = data.get("task") or {}
         if not task.get("id"):
-            raise XunleiError(data.get("error_description") or data.get("error") or "创建迅雷任务失败")
+            message = data.get("error_description") or data.get("error") or "创建迅雷任务失败"
+            log_error("xunlei", "创建任务失败", name=name, path=parent_folder_path, error=message)
+            raise XunleiError(message)
+        log_info(
+            "xunlei",
+            "已创建下载任务",
+            task_id=task.get("id"),
+            name=name,
+            path=parent_folder_path,
+            files=total_file_count,
+        )
         return task
 
     async def list_tasks(self) -> list[dict[str, Any]]:
@@ -392,18 +399,26 @@ class XunleiClient:
         }
         response = await self._http.request(method, url, headers=headers, json=json_body)
         if self._auth_invalid(response) and retry:
+            log_error("xunlei", "迅雷鉴权失效，准备重试", method=method, path=path, status=response.status_code)
             await self.refresh()
             return await self._request(method, path, params=params, json_body=json_body, retry=False)
         if response.status_code >= 400:
-            raise XunleiError(self._error_text(response))
+            message = self._error_text(response)
+            log_error("xunlei", "迅雷接口返回错误", method=method, path=path, status=response.status_code, error=message)
+            raise XunleiError(message)
         if not response.content:
             return {}
         try:
             data = response.json()
         except json.JSONDecodeError as exc:
+            log_error("xunlei", "迅雷接口返回了无法解析的内容", method=method, path=path, body=response.text[:300])
             raise XunleiError(response.text[:300]) from exc
         if isinstance(data, dict) and data.get("error"):
-            raise XunleiError(data.get("error_description") or data.get("error"))
+            message = data.get("error_description") or data.get("error")
+            log_error("xunlei", "迅雷接口业务错误", method=method, path=path, error=message)
+            raise XunleiError(message)
+        if path not in {"/drive/v1/tasks", "/drive/v1/files"}:
+            log_info("xunlei", "迅雷接口调用成功", method=method, path=path, status=response.status_code)
         return data if isinstance(data, dict) else {"data": data}
 
     def _auth_invalid(self, response: httpx.Response) -> bool:

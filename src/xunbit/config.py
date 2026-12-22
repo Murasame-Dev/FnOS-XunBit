@@ -43,6 +43,7 @@ class Settings(BaseModel):
     temp_path: str = ""
     path_map_from: str = ""
     path_map_to: str = ""
+    dir_maps: list[dict[str, str]] = Field(default_factory=list)
 
     @property
     def db_path(self) -> Path:

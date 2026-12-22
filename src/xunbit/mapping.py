@@ -62,8 +62,73 @@ def map_path(path: str, source_prefix: str, target_prefix: str) -> str:
     return normalized
 
 
-def to_fnos_path(path: str, alias_root: str, real_root: str, fnos_root: str) -> str:
+def apply_dir_maps(path: str, rules: list[dict[str, str]] | None) -> str:
     mapped = normalize_path(path)
+    if not mapped or not rules:
+        return mapped
+    best_src = ""
+    best_dst = ""
+    for rule in rules:
+        src = normalize_path(str(rule.get("original") or ""))
+        dst = normalize_path(str(rule.get("xunlei") or ""))
+        if not src or not dst:
+            continue
+        if mapped == src or mapped.startswith(src + "/"):
+            if len(src) > len(best_src):
+                best_src = src
+                best_dst = dst
+    if not best_src:
+        return mapped
+    return rewrite_prefix(mapped, best_src, best_dst)
+
+
+def match_root(path: str, roots: list[dict[str, Any]]) -> dict[str, Any] | None:
+    current = normalize_path(path)
+    if not current:
+        return None
+    best: dict[str, Any] | None = None
+    best_len = -1
+    for root in roots:
+        for key in ("alias", "real", "fnos", "name"):
+            prefix = normalize_path(str(root.get(key) or ""))
+            if not prefix:
+                continue
+            if current == prefix or current.startswith(prefix + "/"):
+                if len(prefix) > best_len:
+                    best = root
+                    best_len = len(prefix)
+    return best
+
+
+def to_xunlei_path(path: str, rules: list[dict[str, str]] | None, roots: list[dict[str, Any]] | None = None) -> str:
+    # Only saved original-directory maps rewrite the path sent to Xunlei.
+    return apply_dir_maps(path, rules)
+
+
+def to_fnos_path(
+    path: str,
+    alias_root: str,
+    real_root: str,
+    fnos_root: str,
+    rules: list[dict[str, str]] | None = None,
+    roots: list[dict[str, Any]] | None = None,
+) -> str:
+    mapped = apply_dir_maps(path, rules)
+    if roots:
+        xunlei = to_xunlei_path(mapped, None, roots)
+        root = match_root(xunlei, roots) or match_root(mapped, roots)
+        if root:
+            fnos = normalize_path(str(root.get("fnos") or root.get("real") or ""))
+            alias = normalize_path(str(root.get("alias") or root.get("name") or ""))
+            real = normalize_path(str(root.get("real") or ""))
+            if fnos:
+                if alias and (xunlei == alias or xunlei.startswith(alias + "/")):
+                    return rewrite_prefix(xunlei, alias, fnos)
+                if real and (mapped == real or mapped.startswith(real + "/")):
+                    return rewrite_prefix(mapped, real, fnos)
+                if mapped.startswith("/vol"):
+                    return mapped
+    mapped = normalize_path(mapped)
     if not mapped:
         return mapped
     if mapped.startswith("/vol"):

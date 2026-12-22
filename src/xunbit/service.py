@@ -6,9 +6,23 @@ from pathlib import Path
 from typing import Any
 
 from xunbit.config import Settings
+from xunbit.eventlog import error as log_error
+from xunbit.eventlog import info as log_info
+from xunbit.eventlog import warning as log_warning
 from xunbit.fnos.client import FnosClient, FnosError, FnosTwoFARequired, FnosTwoFASetupRequired
 from xunbit.fnos.files import FnosFiles
-from xunbit.mapping import is_under, join_path, map_path, normalize_path, qbit_state, to_fnos_path, xunlei_progress
+from xunbit.mapping import (
+    is_under,
+    join_path,
+    map_path,
+    match_root,
+    normalize_path,
+    qbit_state,
+    rewrite_prefix,
+    to_fnos_path,
+    to_xunlei_path,
+    xunlei_progress,
+)
 from xunbit.store import Store, files_of, now_ts, renames_of, trackers_of
 from xunbit.torrent import (
     TorrentMeta,
@@ -29,6 +43,7 @@ class DownloadService:
         self._fnos_download_root = ""
         self._xunlei_alias_root = "/应用文件/xunlei/downloads"
         self._xunlei_real_root = "/var/apps/xunlei/shares/downloads"
+        self._root_records: list[dict[str, Any]] = []
 
     def _session_path(self, settings: Settings | None = None) -> Path:
         current = settings or self.settings
@@ -73,6 +88,7 @@ class DownloadService:
         self.xunlei.device_name = ""
         self.xunlei.download_roots = []
         self._fnos_download_root = ""
+        self._root_records = []
 
     async def submit_twofa_code(self, code: str, trust_device: bool = True) -> str:
         token = await self.fnos.submit_twofa_code(code, trust_device=trust_device)
@@ -265,7 +281,8 @@ class DownloadService:
         if work_path.rstrip("/") != (task.get("download_path") or "").rstrip("/") and work_path.rstrip("/") != save_path.rstrip("/"):
             self.store.update_task(infohash, download_path=work_path)
             task["download_path"] = work_path
-        mapped = map_path(work_path, self.settings.path_map_from, self.settings.path_map_to)
+        mapped = await self._to_xunlei_path(work_path)
+        log_info("mapping", "提交任务前完成路径映射", original=work_path, xunlei=mapped, save_path=save_path)
         folder_id, folder_path = await self.xunlei.resolve_folder(mapped, create=True)
         files = files_of(task)
         selected = [int(item["index"]) for item in files if int(item.get("priority") or 1) > 0]
@@ -286,6 +303,7 @@ class DownloadService:
                 selected_indexes=selected if files else None,
             )
         except Exception as exc:
+            log_error("task", "提交迅雷任务失败", hash=infohash, name=task.get("name"), path=mapped, error=str(exc))
             self.store.update_task(infohash, error=str(exc), state="error")
             raise
         self.store.update_task(
@@ -378,7 +396,8 @@ class DownloadService:
     async def sync(self) -> None:
         try:
             remote_tasks = await self.xunlei.list_tasks()
-        except Exception:
+        except Exception as exc:
+            log_warning("xunlei", "同步迅雷任务列表失败", error=str(exc))
             return
         by_id = {item.get("id"): item for item in remote_tasks}
         by_hash = {
@@ -420,6 +439,14 @@ class DownloadService:
                     await self._apply_renames({**task, "download_path": "", "content_path": updates["content_path"]})
                 elif needs_move:
                     updates["error"] = "下载完成，但移动到最终保存位置失败"
+                    log_error(
+                        "move",
+                        "下载完成，但移动到最终保存位置失败",
+                        hash=task.get("hash"),
+                        name=task.get("name"),
+                        download_path=task.get("download_path"),
+                        save_path=task.get("save_path"),
+                    )
             self.store.update_task(task["hash"], **updates)
 
     def torrent_info(self, task: dict[str, Any]) -> dict[str, Any]:
@@ -561,49 +588,138 @@ class DownloadService:
         dest = task.get("save_path") or self.settings.default_save_path
         return bool(source) and normalize_path(source) != normalize_path(dest)
 
+    def _dir_maps(self) -> list[dict[str, str]]:
+        rules: list[dict[str, str]] = []
+        for item in self.settings.dir_maps or []:
+            original = str(item.get("original") or "").strip()
+            xunlei = str(item.get("xunlei") or "").strip()
+            if original and xunlei:
+                rules.append({"original": original, "xunlei": xunlei})
+        return rules
+
+    async def sniff_dir_maps(self) -> list[dict[str, str]]:
+        self._root_records = []
+        self.xunlei.download_roots = []
+        await self._ensure_path_roots()
+        maps: list[dict[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for root in self._root_records:
+            alias = normalize_path(str(root.get("alias") or root.get("name") or ""))
+            if not alias:
+                continue
+            originals: list[str] = []
+            for candidate in (root.get("fnos"), root.get("real"), await self._guess_original_path(alias)):
+                path = normalize_path(str(candidate or ""))
+                if path and path != alias and path not in originals:
+                    originals.append(path)
+            for original in originals:
+                key = (original, alias)
+                if key in seen:
+                    continue
+                seen.add(key)
+                maps.append({"original": original, "xunlei": alias})
+        log_info("mapping", "已嗅探原始目录，尚未保存", dir_maps=maps)
+        return maps
+
+    async def _guess_original_path(self, alias: str) -> str:
+        current = normalize_path(alias)
+        if current.startswith("/存储空间"):
+            parts = [part for part in current.strip("/").split("/") if part]
+            if parts and parts[0].startswith("存储空间"):
+                index = parts[0].replace("存储空间", "")
+                if index.isdigit():
+                    candidate = normalize_path("/vol" + index + "/" + "/".join(parts[1:]))
+                    try:
+                        if await self.files.exists(candidate):
+                            return candidate
+                    except Exception:
+                        return ""
+        return ""
+
     async def _ensure_path_roots(self) -> None:
+        if self._root_records and self._fnos_download_root:
+            return
+        if not self._fnos_download_root:
+            try:
+                packets = await self.fnos.request_all("appcgi.filestor.getAppDirList")
+                dirs: list[dict[str, Any]] = []
+                for packet in packets:
+                    dirs.extend(((packet.get("data") or {}).get("dirList")) or [])
+                app = next((item for item in dirs if item.get("name") == "xunlei"), None)
+                if app:
+                    raw = str(app.get("path") or "")
+                    if not raw and app.get("v") is not None:
+                        raw = f"vol{app.get('v')}/@appshare/xunlei"
+                    root = normalize_path(raw)
+                    if root:
+                        self._fnos_download_root = join_path(root, "downloads")
+            except Exception:
+                pass
+            if not self._fnos_download_root:
+                self._fnos_download_root = "/vol1/@appshare/xunlei/downloads"
         try:
             await self.xunlei.ensure_ready()
             roots = self.xunlei.download_roots or await self.xunlei.list_roots()
-            if roots:
-                params = roots[0].get("params") or {}
-                alias = (params.get("AliasPath") or "").rstrip("/")
-                real = (params.get("RealPath") or "").rstrip("/")
-                if alias:
-                    self._xunlei_alias_root = alias
-                if real:
-                    self._xunlei_real_root = real
-        except Exception:
-            pass
-        if self._fnos_download_root:
-            return
-        try:
-            packets = await self.fnos.request_all("appcgi.filestor.getAppDirList")
-            dirs: list[dict[str, Any]] = []
-            for packet in packets:
-                dirs.extend(((packet.get("data") or {}).get("dirList")) or [])
-            app = next((item for item in dirs if item.get("name") == "xunlei"), None)
-            if app:
-                raw = str(app.get("path") or "")
-                if not raw and app.get("v") is not None:
-                    raw = f"vol{app.get('v')}/@appshare/xunlei"
-                root = normalize_path(raw)
-                if root:
-                    self._fnos_download_root = join_path(root, "downloads")
-                    return
-        except Exception:
-            pass
-        self._fnos_download_root = "/vol1/@appshare/xunlei/downloads"
+        except Exception as exc:
+            log_warning("mapping", "读取迅雷下载根目录失败", error=str(exc))
+            roots = self.xunlei.download_roots or []
+        records: list[dict[str, Any]] = []
+        for item in roots:
+            params = item.get("params") or {}
+            alias = normalize_path(params.get("AliasPath") or item.get("name") or "")
+            real = normalize_path(params.get("RealPath") or "")
+            fnos = real if real.startswith("/vol") else ""
+            if not fnos and (
+                is_under(alias, "/应用文件/xunlei/downloads")
+                or is_under(real, "/var/apps/xunlei/shares/downloads")
+            ):
+                fnos = rewrite_prefix(alias or real, alias or "/应用文件/xunlei/downloads", self._fnos_download_root)
+                if real and is_under(real, "/var/apps/xunlei/shares/downloads"):
+                    fnos = rewrite_prefix(real, "/var/apps/xunlei/shares/downloads", self._fnos_download_root)
+            records.append(
+                {
+                    "id": item.get("id"),
+                    "name": item.get("name") or alias,
+                    "alias": alias,
+                    "real": real,
+                    "fnos": fnos or real,
+                }
+            )
+        if records:
+            self._root_records = records
+            self._xunlei_alias_root = records[0].get("alias") or self._xunlei_alias_root
+            self._xunlei_real_root = records[0].get("real") or self._xunlei_real_root
+            log_info("mapping", "已同步迅雷下载根目录", roots=records)
+
+    async def _to_xunlei_path(self, path: str) -> str:
+        await self._ensure_path_roots()
+        mapped = map_path(path, self.settings.path_map_from, self.settings.path_map_to)
+        xunlei = to_xunlei_path(mapped, self._dir_maps(), self._root_records)
+        if mapped != xunlei or path != mapped:
+            log_info("mapping", "路径已映射为迅雷目录", original=path, mapped=mapped, xunlei=xunlei)
+        return xunlei
 
     async def _to_fnos_path(self, path: str) -> str:
         await self._ensure_path_roots()
         mapped = map_path(path, self.settings.path_map_from, self.settings.path_map_to)
-        return to_fnos_path(mapped, self._xunlei_alias_root, self._xunlei_real_root, self._fnos_download_root)
+        return to_fnos_path(
+            mapped,
+            self._xunlei_alias_root,
+            self._xunlei_real_root,
+            self._fnos_download_root,
+            rules=self._dir_maps(),
+            roots=self._root_records,
+        )
 
     async def _is_xunlei_path(self, path: str) -> bool:
         await self._ensure_path_roots()
+        xunlei = await self._to_xunlei_path(path)
+        if match_root(xunlei, self._root_records):
+            return True
         fnos_path = await self._to_fnos_path(path)
-        return is_under(fnos_path, self._fnos_download_root)
+        return any(is_under(fnos_path, str(root.get("fnos") or "")) for root in self._root_records) or is_under(
+            fnos_path, self._fnos_download_root
+        )
 
     async def _xunlei_work_path(self, download_path: str, save_path: str) -> str:
         preferred = download_path or save_path or self.settings.default_save_path
@@ -612,7 +728,7 @@ class DownloadService:
         fallback = self.settings.temp_path or self.settings.default_save_path
         if await self._is_xunlei_path(fallback):
             return fallback
-        raise XunleiError("迅雷只能写入下载根目录，请把临时下载位置设在 /应用文件/xunlei/downloads 下")
+        raise XunleiError("迅雷只能写入已映射的下载根目录，请先在设置里配置原始目录映射")
 
     def _candidate_names(self, task: dict[str, Any]) -> list[str]:
         names: list[str] = []
@@ -655,7 +771,7 @@ class DownloadService:
                         continue
                     except Exception:
                         pass
-            mapped = map_path(path, self.settings.path_map_from, self.settings.path_map_to)
+            mapped = await self._to_xunlei_path(path)
             try:
                 folder_id, _ = await self.xunlei.resolve_folder(mapped, create=False)
             except Exception:
@@ -698,7 +814,7 @@ class DownloadService:
         except Exception:
             pass
 
-        mapped = map_path(work_path, self.settings.path_map_from, self.settings.path_map_to)
+        mapped = await self._to_xunlei_path(work_path)
         try:
             folder_id, _ = await self.xunlei.resolve_folder(mapped, create=False)
         except Exception:
@@ -722,28 +838,32 @@ class DownloadService:
         save_path = task.get("save_path") or self.settings.default_save_path
         if not download_path:
             return False
-        mapped_src = map_path(download_path, self.settings.path_map_from, self.settings.path_map_to)
-        mapped_dst = map_path(save_path, self.settings.path_map_from, self.settings.path_map_to)
-        if normalize_path(download_path) == normalize_path(save_path) and normalize_path(mapped_src) == normalize_path(mapped_dst):
-            return False
         try:
             src_dir = await self._to_fnos_path(download_path)
             dst_dir = await self._to_fnos_path(save_path)
-        except Exception:
+        except Exception as exc:
+            log_error("move", "解析移动路径失败", download_path=download_path, save_path=save_path, error=str(exc))
             return False
-        if not src_dir or not dst_dir or src_dir == dst_dir:
+        if not src_dir or not dst_dir:
             return False
+        if src_dir == dst_dir:
+            return True
         name = await self._find_entry_name(src_dir, task)
         if not name:
             if await self._find_entry_name(dst_dir, task):
                 return True
+            log_error("move", "临时目录中没有找到已完成文件", src=src_dir, name=task.get("name"))
             return False
         try:
             await self.files.ensure_dir(dst_dir)
             await self.files.move(join_path(src_dir, name), dst_dir)
+            log_info("move", "已将完成文件移到最终保存位置", src=join_path(src_dir, name), dst=dst_dir)
             return True
-        except Exception:
-            return bool(await self._find_entry_name(dst_dir, task)) and not await self._find_entry_name(src_dir, task)
+        except Exception as exc:
+            moved = bool(await self._find_entry_name(dst_dir, task)) and not await self._find_entry_name(src_dir, task)
+            if not moved:
+                log_error("move", "移动完成文件失败", src=join_path(src_dir, name), dst=dst_dir, error=str(exc))
+            return moved
 
     async def _find_nested(self, parent_id: str, relative: str) -> dict[str, Any] | None:
         parts = [part for part in relative.replace("\\", "/").split("/") if part]

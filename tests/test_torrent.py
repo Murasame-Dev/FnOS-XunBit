@@ -1,4 +1,4 @@
-from xunbit.mapping import is_under, map_path, qbit_state, to_fnos_path
+from xunbit.mapping import apply_dir_maps, is_under, map_path, qbit_state, to_fnos_path, to_xunlei_path
 from xunbit.torrent import bencode, build_magnet, hash_from_magnet, parse_torrent
 
 
@@ -49,6 +49,38 @@ def test_to_fnos_path_from_xunlei_alias() -> None:
     assert mapped == "/vol1/@appshare/xunlei/downloads/incomplete/Show"
     assert is_under(mapped, "/vol1/@appshare/xunlei/downloads")
     assert to_fnos_path("/vol1/1001/番剧", "/应用文件/xunlei/downloads", "/var/apps/xunlei/shares/downloads", "/vol1/@appshare/xunlei/downloads") == "/vol1/1001/番剧"
+
+
+def test_dir_maps_convert_original_path_to_xunlei_alias() -> None:
+    roots = [
+        {
+            "alias": "/存储空间1/团队文件/影视文件",
+            "real": "/vol1/团队文件/影视文件",
+            "fnos": "/vol1/团队文件/影视文件",
+            "name": "/存储空间1/团队文件/影视文件",
+        },
+        {
+            "alias": "/应用文件/xunlei/downloads",
+            "real": "/var/apps/xunlei/shares/downloads",
+            "fnos": "/vol1/@appshare/xunlei/downloads",
+            "name": "/应用文件/xunlei/downloads",
+        },
+    ]
+    rules = [{"original": "/vol1/团队文件/影视文件", "xunlei": "/存储空间1/团队文件/影视文件"}]
+    mapped = apply_dir_maps("/vol1/团队文件/影视文件/番剧", rules)
+    assert mapped == "/存储空间1/团队文件/影视文件/番剧"
+    assert to_xunlei_path("/vol1/团队文件/影视文件/番剧", [], roots) == "/vol1/团队文件/影视文件/番剧"
+    assert to_xunlei_path("/vol1/团队文件/影视文件/番剧", rules, roots) == "/存储空间1/团队文件/影视文件/番剧"
+    assert (
+        to_fnos_path(
+            "/存储空间1/团队文件/影视文件/番剧",
+            "/应用文件/xunlei/downloads",
+            "/var/apps/xunlei/shares/downloads",
+            "/vol1/@appshare/xunlei/downloads",
+            roots=roots,
+        )
+        == "/vol1/团队文件/影视文件/番剧"
+    )
 
 
 def test_qbit_state_paused_local() -> None:
