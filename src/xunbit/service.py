@@ -8,7 +8,7 @@ from typing import Any
 from xunbit.config import Settings
 from xunbit.fnos.client import FnosClient, FnosError, FnosTwoFARequired, FnosTwoFASetupRequired
 from xunbit.mapping import map_path, qbit_state, xunlei_progress
-from xunbit.store import Store, files_of, now_ts, renames_of
+from xunbit.store import Store, files_of, now_ts, renames_of, trackers_of
 from xunbit.torrent import (
     TorrentMeta,
     hash_from_magnet,
@@ -137,6 +137,7 @@ class DownloadService:
         tags: str = "",
         paused: bool = False,
         rename: str = "",
+        extra: dict[str, Any] | None = None,
     ) -> str:
         meta = parse_torrent(data)
         infohash = meta.infohash
@@ -160,6 +161,7 @@ class DownloadService:
             paused=paused,
             size=meta.size,
             files=files,
+            extra={**(extra or {}), "trackers_json": json.dumps(meta.trackers, ensure_ascii=False)},
         )
         if not paused:
             await self.submit(infohash)
@@ -175,8 +177,22 @@ class DownloadService:
         paused: bool = False,
         rename: str = "",
         preferred_hash: str = "",
+        extra: dict[str, Any] | None = None,
     ) -> str:
         url = url.strip()
+        if url.startswith("http://") or url.startswith("https://"):
+            data = await self._download_torrent(url)
+            if data:
+                return await self.add_torrent_bytes(
+                    data,
+                    filename=url.rsplit("/", 1)[-1],
+                    save_path=save_path,
+                    category=category,
+                    tags=tags,
+                    paused=paused,
+                    rename=rename,
+                    extra=extra,
+                )
         infohash = preferred_hash or hash_from_magnet(url) or ""
         name = rename or infohash or url
         files: list[dict[str, Any]] = []
@@ -211,10 +227,22 @@ class DownloadService:
             paused=paused,
             size=size,
             files=files,
+            extra=extra,
         )
         if not paused:
             await self.submit(infohash)
         return infohash
+
+    async def _download_torrent(self, url: str) -> bytes:
+        try:
+            response = await self.xunlei._http.get(url, timeout=30.0)
+            data = response.content
+            if data.startswith(b"d") or b"announce" in data[:64] or b"info" in data[:128]:
+                parse_torrent(data)
+                return data
+        except Exception:
+            return b""
+        return b""
 
     async def submit(self, infohash: str) -> None:
         task = self.store.get_task(infohash)
@@ -267,7 +295,8 @@ class DownloadService:
                 continue
             if task.get("xunlei_id"):
                 await self.xunlei.operate_task(task["xunlei_id"], "PHASE_TYPE_PAUSED", task.get("xunlei_type") or "user#download-url")
-            self.store.update_task(infohash, paused=1, state="stoppedDL")
+            done = float(task.get("progress") or 0) >= 1
+            self.store.update_task(infohash, paused=1, state="stoppedUP" if done else "stoppedDL")
 
     async def start(self, hashes: list[str]) -> None:
         for infohash in hashes:
@@ -323,10 +352,7 @@ class DownloadService:
             task = self.store.get_task(infohash)
             if not task:
                 continue
-            self.store.update_task(infohash, save_path=path)
-            if not task.get("submitted"):
-                continue
-            # Already submitted: keep local path; Xunlei cannot freely relocate running tasks.
+            self.store.update_task(infohash, save_path=path, content_path=path)
 
     async def sync(self) -> None:
         try:
@@ -371,27 +397,67 @@ class DownloadService:
         progress = float(task.get("progress") or 0)
         size = int(task.get("size") or 0)
         completed = int(task.get("completed") or 0)
+        files = files_of(task)
+        total_size = sum(int(item.get("size") or 0) for item in files) or size
+        selected = [item for item in files if int(item.get("priority") or 1) > 0]
+        selected_size = sum(int(item.get("size") or 0) for item in selected) or size
+        save_path = task.get("save_path") or ""
+        eta = 8640000
+        speed = int(task.get("dlspeed") or 0)
+        left = max(selected_size - completed, 0)
+        if speed > 0 and left:
+            eta = int(left / speed)
+        trackers = trackers_of(task)
         return {
             "added_on": int(task.get("added_on") or 0),
-            "amount_left": max(size - completed, 0),
+            "amount_left": left,
+            "auto_tmm": bool(task.get("auto_tmm")),
+            "availability": progress,
             "category": task.get("category") or "",
             "completed": completed,
             "completion_on": int(task.get("completion_on") or 0),
-            "content_path": task.get("content_path") or task.get("save_path") or "",
-            "dl_limit": 0,
-            "dlspeed": int(task.get("dlspeed") or 0),
-            "eta": 8640000,
+            "content_path": task.get("content_path") or save_path,
+            "dl_limit": int(task.get("dl_limit") or 0) or -1,
+            "dlspeed": speed,
+            "downloaded": completed,
+            "downloaded_session": completed,
+            "eta": eta,
+            "f_l_piece_prio": bool(task.get("f_l_piece_prio")),
+            "force_start": bool(task.get("force_start")),
             "hash": task["hash"],
+            "infohash_v1": task["hash"],
+            "isPrivate": False,
+            "last_activity": int(task.get("added_on") or 0),
+            "magnet_uri": task.get("magnet") or "",
+            "max_ratio": float(task.get("ratio_limit") or -1),
+            "max_seeding_time": int(task.get("seeding_time_limit") or -1),
             "name": task.get("name") or task["hash"],
+            "num_complete": 0,
+            "num_incomplete": 0,
+            "num_leechs": 0,
+            "num_seeds": 0,
+            "priority": int(task.get("priority") or 1),
             "progress": progress,
-            "save_path": task.get("save_path") or "",
-            "savePath": task.get("save_path") or "",
-            "size": size,
-            "state": task.get("state") or "downloading",
-            "tags": tags,
-            "upspeed": 0,
-            "uploaded": 0,
             "ratio": 0,
+            "ratio_limit": float(task.get("ratio_limit") or -1),
+            "reannounce": 0,
+            "save_path": save_path,
+            "savePath": save_path,
+            "seeding_time": 0,
+            "seeding_time_limit": int(task.get("seeding_time_limit") or -1),
+            "seen_complete": int(task.get("completion_on") or 0),
+            "seq_dl": bool(task.get("seq_dl")),
+            "size": selected_size,
+            "state": task.get("state") or "downloading",
+            "super_seeding": bool(task.get("super_seeding")),
+            "tags": tags,
+            "time_active": 0,
+            "total_size": total_size,
+            "tracker": trackers[0] if trackers else "",
+            "up_limit": int(task.get("up_limit") or 0) or -1,
+            "uploaded": 0,
+            "uploaded_session": 0,
+            "upspeed": 0,
         }
 
     async def _upsert_local(
@@ -406,6 +472,7 @@ class DownloadService:
         paused: bool,
         size: int,
         files: list[dict[str, Any]],
+        extra: dict[str, Any] | None = None,
     ) -> None:
         infohash = infohash.lower()
         existing = self.store.get_task(infohash)
@@ -433,8 +500,26 @@ class DownloadService:
             "added_on": existing.get("added_on", now_ts()) if existing else now_ts(),
             "completion_on": existing.get("completion_on", 0) if existing else 0,
             "content_path": save_path or self.settings.default_save_path,
+            "auto_tmm": existing.get("auto_tmm", 0) if existing else 0,
+            "dl_limit": existing.get("dl_limit", 0) if existing else 0,
+            "up_limit": existing.get("up_limit", 0) if existing else 0,
+            "ratio_limit": existing.get("ratio_limit", -1) if existing else -1,
+            "seeding_time_limit": existing.get("seeding_time_limit", -1) if existing else -1,
+            "inactive_seeding_time_limit": existing.get("inactive_seeding_time_limit", -1) if existing else -1,
+            "seq_dl": existing.get("seq_dl", 0) if existing else 0,
+            "f_l_piece_prio": existing.get("f_l_piece_prio", 0) if existing else 0,
+            "force_start": existing.get("force_start", 0) if existing else 0,
+            "super_seeding": existing.get("super_seeding", 0) if existing else 0,
+            "priority": existing.get("priority", 1) if existing else 1,
+            "trackers_json": existing.get("trackers_json", "[]") if existing else "[]",
         }
+        if extra:
+            payload.update({key: value for key, value in extra.items() if value is not None})
         self.store.upsert_task(payload)
+        for tag in [item.strip() for item in (tags or "").split(",") if item.strip()]:
+            current = self.store.list_tags()
+            if tag not in current:
+                self.store.save_tags(current + [tag])
 
     async def _delete_files_for(self, task: dict[str, Any]) -> None:
         save_path = task.get("save_path") or self.settings.default_save_path

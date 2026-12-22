@@ -30,7 +30,19 @@ CREATE TABLE IF NOT EXISTS tasks (
     error TEXT NOT NULL DEFAULT '',
     added_on INTEGER NOT NULL,
     completion_on INTEGER NOT NULL DEFAULT 0,
-    content_path TEXT NOT NULL DEFAULT ''
+    content_path TEXT NOT NULL DEFAULT '',
+    auto_tmm INTEGER NOT NULL DEFAULT 0,
+    dl_limit INTEGER NOT NULL DEFAULT 0,
+    up_limit INTEGER NOT NULL DEFAULT 0,
+    ratio_limit REAL NOT NULL DEFAULT -1,
+    seeding_time_limit INTEGER NOT NULL DEFAULT -1,
+    inactive_seeding_time_limit INTEGER NOT NULL DEFAULT -1,
+    seq_dl INTEGER NOT NULL DEFAULT 0,
+    f_l_piece_prio INTEGER NOT NULL DEFAULT 0,
+    force_start INTEGER NOT NULL DEFAULT 0,
+    super_seeding INTEGER NOT NULL DEFAULT 0,
+    priority INTEGER NOT NULL DEFAULT 1,
+    trackers_json TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS categories (
@@ -52,11 +64,33 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(SCHEMA)
+            self._ensure_columns(conn)
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         return conn
+
+    def _ensure_columns(self, conn: sqlite3.Connection) -> None:
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+        extras = {
+            "auto_tmm": "INTEGER NOT NULL DEFAULT 0",
+            "dl_limit": "INTEGER NOT NULL DEFAULT 0",
+            "up_limit": "INTEGER NOT NULL DEFAULT 0",
+            "ratio_limit": "REAL NOT NULL DEFAULT -1",
+            "seeding_time_limit": "INTEGER NOT NULL DEFAULT -1",
+            "inactive_seeding_time_limit": "INTEGER NOT NULL DEFAULT -1",
+            "seq_dl": "INTEGER NOT NULL DEFAULT 0",
+            "f_l_piece_prio": "INTEGER NOT NULL DEFAULT 0",
+            "force_start": "INTEGER NOT NULL DEFAULT 0",
+            "super_seeding": "INTEGER NOT NULL DEFAULT 0",
+            "priority": "INTEGER NOT NULL DEFAULT 1",
+            "trackers_json": "TEXT NOT NULL DEFAULT '[]'",
+        }
+        for name, decl in extras.items():
+            if name not in existing:
+                conn.execute(f"ALTER TABLE tasks ADD COLUMN {name} {decl}")
+        conn.commit()
 
     def upsert_task(self, task: dict[str, Any]) -> None:
         fields = [
@@ -81,8 +115,37 @@ class Store:
             "added_on",
             "completion_on",
             "content_path",
+            "auto_tmm",
+            "dl_limit",
+            "up_limit",
+            "ratio_limit",
+            "seeding_time_limit",
+            "inactive_seeding_time_limit",
+            "seq_dl",
+            "f_l_piece_prio",
+            "force_start",
+            "super_seeding",
+            "priority",
+            "trackers_json",
         ]
         payload = {key: task.get(key) for key in fields}
+        defaults = {
+            "auto_tmm": 0,
+            "dl_limit": 0,
+            "up_limit": 0,
+            "ratio_limit": -1,
+            "seeding_time_limit": -1,
+            "inactive_seeding_time_limit": -1,
+            "seq_dl": 0,
+            "f_l_piece_prio": 0,
+            "force_start": 0,
+            "super_seeding": 0,
+            "priority": 1,
+            "trackers_json": "[]",
+        }
+        for key, value in defaults.items():
+            if payload.get(key) is None:
+                payload[key] = value
         placeholders = ", ".join(":" + key for key in fields)
         updates = ", ".join(f"{key}=excluded.{key}" for key in fields if key != "hash")
         sql = f"INSERT INTO tasks ({', '.join(fields)}) VALUES ({placeholders}) ON CONFLICT(hash) DO UPDATE SET {updates}"
@@ -137,6 +200,30 @@ class Store:
             row = conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
         return row["value"] if row else default
 
+    def list_tags(self) -> list[str]:
+        tags: set[str] = set()
+        stored = self.get_kv("tags", "[]")
+        try:
+            data = json.loads(stored)
+            if isinstance(data, list):
+                tags.update(str(item) for item in data if str(item).strip())
+        except json.JSONDecodeError:
+            pass
+        for task in self.list_tasks():
+            for item in (task.get("tags") or "").split(","):
+                name = item.strip()
+                if name:
+                    tags.add(name)
+        return sorted(tags)
+
+    def save_tags(self, tags: list[str]) -> None:
+        unique = []
+        for item in tags:
+            name = item.strip()
+            if name and name not in unique:
+                unique.append(name)
+        self.set_kv("tags", json.dumps(unique, ensure_ascii=False))
+
     def set_kv(self, key: str, value: str) -> None:
         with self._lock, self._connect() as conn:
             conn.execute(
@@ -144,6 +231,14 @@ class Store:
                 (key, value),
             )
             conn.commit()
+
+
+def trackers_of(task: dict[str, Any]) -> list[str]:
+    try:
+        data = json.loads(task.get("trackers_json") or "[]")
+    except json.JSONDecodeError:
+        return []
+    return [str(item) for item in data] if isinstance(data, list) else []
 
 
 def files_of(task: dict[str, Any]) -> list[dict[str, Any]]:

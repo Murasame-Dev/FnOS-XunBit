@@ -4,7 +4,8 @@
 
 ## 能力
 
-- 兼容 ANI-RSS 使用的 qBittorrent API：Bearer `qbt_` Key、`torrents/add`、`info`、`files`、`filePrio`、`renameFile`、`start`、`delete`、`setSavePath`
+- 兼容 ANI-RSS 使用的 qBittorrent API：Bearer `qbt_` Key、`app/version`、`app/preferences`、`app/setPreferences`、`torrents/add`、`info`、`files`、`filePrio`、`renameFile`、`start`、`delete`、`addTags`、`setAutoManagement`、`setSavePath`
+- 补齐常用 qBittorrent WebAPI：分类/标签、路径、限速、trackers、`sync/maindata`、`transfer/*`，以及 RSS/Search 空实现
 - 支持 `.torrent`、磁力链、指定保存路径
 - 暂停添加后改文件优先级，再开始下载
 - 自带管理台，用于连接设置、任务查看和手工添加
