@@ -12,6 +12,9 @@ def write_test_config(tmp_path: Path, monkeypatch, **overrides) -> Path:
         "fnos_pass": "",
         "fnos_twofa": False,
         "fnos_totp_secret": "",
+        "ui_user": "admin",
+        "ui_pass": "adminadmin",
+        "setup_complete": True,
         "qbit_user": "admin",
         "qbit_pass": "adminadmin",
         "qbit_api_key": "qbt_testkeytestkeytestkey12",
@@ -27,3 +30,8 @@ def write_test_config(tmp_path: Path, monkeypatch, **overrides) -> Path:
 
     reload_settings()
     return path
+
+
+def login_ui(client) -> None:
+    response = client.post("/api/ui/login", json={"username": "admin", "password": "adminadmin"})
+    assert response.status_code == 200

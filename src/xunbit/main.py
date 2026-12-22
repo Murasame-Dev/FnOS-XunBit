@@ -4,7 +4,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from xunbit.fnos.client import FnosError
 from xunbit.xunlei.client import XunleiError
 
+from xunbit.auth import PUBLIC_UI_PATHS, require_ui_auth
 from xunbit.config import get_settings
 from xunbit.qbit.routes import router as qbit_router
 from xunbit.service import DownloadService
@@ -44,6 +45,16 @@ def create_app() -> FastAPI:
     )
     app.include_router(qbit_router)
     app.include_router(ui_router)
+
+    @app.middleware("http")
+    async def ui_auth_middleware(request: Request, call_next):
+        path = request.url.path
+        if path.startswith("/api/ui/") and path not in PUBLIC_UI_PATHS:
+            try:
+                require_ui_auth(request)
+            except HTTPException as exc:
+                return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+        return await call_next(request)
 
     @app.exception_handler(XunleiError)
     async def xunlei_error_handler(request: Request, exc: XunleiError):

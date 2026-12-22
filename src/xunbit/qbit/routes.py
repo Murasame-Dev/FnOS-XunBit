@@ -10,6 +10,7 @@ from fastapi.responses import PlainTextResponse
 
 from xunbit import __version__
 from xunbit.config import Settings, get_settings
+from xunbit.security import verify_secret
 from xunbit.service import DownloadService
 from xunbit.store import files_of, trackers_of
 
@@ -33,7 +34,7 @@ def _authorized(request: Request, settings: Settings) -> bool:
     auth = request.headers.get("authorization") or ""
     if auth.lower().startswith("bearer "):
         token = auth.split(" ", 1)[1].strip()
-        return bool(settings.qbit_api_key) and token == settings.qbit_api_key
+        return bool(settings.qbit_api_key) and verify_secret(token, settings.qbit_api_key)
     sid = _cookie_sid(request)
     return bool(sid and sid in SESSIONS)
 
@@ -197,7 +198,7 @@ async def login(
     if request.method == "GET":
         username = request.query_params.get("username", username)
         password = request.query_params.get("password", password)
-    if username == settings.qbit_user and password == settings.qbit_pass:
+    if username == settings.qbit_user and verify_secret(password, settings.qbit_pass):
         sid = secrets.token_hex(16)
         SESSIONS[sid] = username
         response = PlainTextResponse("Ok.")

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="XunBit">
+  <defs>
+    <linearGradient id="bg" x1="8" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3A76EF"/>
+      <stop offset="1" stop-color="#1F6FE0"/>
+    </linearGradient>
+    <linearGradient id="bolt" x1="28" y1="14" x2="46" y2="52" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF4B0"/>
+      <stop offset="1" stop-color="#FFB020"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#bg)"/>
+  <path fill="#F4F8FF" d="M18.2 24.4c-3.4-1.8-6.6-1.2-8.4 1.2 2.8.2 5.2 1.8 6.4 4.4-3.8.4-6.6 3.2-7.2 7.2 3.2-2.2 6.8-2.4 9.6-.8v9.8c0 2.6 2.1 4.6 4.6 4.6h9.2c1.2-3.6.4-7.2-2.2-9.8 3.8-1.2 6.4-4.6 6.6-8.6-3.4 1.6-7.2 1.4-10.2-.8 1.2-3.6.2-7.4-2.8-9.8-1.8 2.4-2.2 5.4-1.2 8.2-2.4-1.6-4.2-4-4.4-6.6z"/>
+  <path fill="#D7E6FF" d="M22.8 22.2c1.6-3.8 5.4-6.2 9.6-6.2 1.8 2.8 2 6.4.6 9.4-3.2-1.8-7-2.8-10.2-3.2z"/>
+  <path fill="url(#bolt)" d="M39.2 13.5 27.8 33.2h7.1L31.4 50.5 50.8 28.6h-7.4l4.2-15.1z"/>
+</svg>

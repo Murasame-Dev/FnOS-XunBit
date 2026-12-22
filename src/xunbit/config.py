@@ -2,16 +2,13 @@ from __future__ import annotations
 
 import json
 import os
-import secrets
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
 
-
-def _default_api_key() -> str:
-    return "qbt_" + secrets.token_hex(14)
+from xunbit.security import ensure_hashed, new_api_key
 
 
 def config_path() -> Path:
@@ -33,9 +30,13 @@ class Settings(BaseModel):
     fnos_twofa: bool = False
     fnos_totp_secret: str = ""
 
+    ui_user: str = ""
+    ui_pass: str = ""
+    setup_complete: bool = False
+
     qbit_user: str = "admin"
     qbit_pass: str = "adminadmin"
-    qbit_api_key: str = Field(default_factory=_default_api_key)
+    qbit_api_key: str = Field(default_factory=new_api_key)
 
     default_save_path: str = "/应用文件/xunlei/downloads"
     path_map_from: str = ""
@@ -59,7 +60,17 @@ def _read_config_file(path: Path) -> dict[str, Any]:
     return data
 
 
+def hash_settings_secrets(settings: Settings) -> Settings:
+    settings.ui_pass = ensure_hashed(settings.ui_pass)
+    settings.qbit_pass = ensure_hashed(settings.qbit_pass)
+    settings.qbit_api_key = ensure_hashed(settings.qbit_api_key)
+    if settings.ui_user and settings.ui_pass:
+        settings.setup_complete = True
+    return settings
+
+
 def save_settings(settings: Settings, path: Path | None = None) -> Path:
+    hash_settings_secrets(settings)
     target = path or config_path()
     payload = settings.model_dump(mode="json")
     payload.pop("fnos_otp", None)
@@ -72,7 +83,10 @@ def save_settings(settings: Settings, path: Path | None = None) -> Path:
 def get_settings() -> Settings:
     path = config_path()
     settings = Settings.model_validate(_read_config_file(path))
-    if not path.exists():
+    before = (settings.ui_pass, settings.qbit_pass, settings.qbit_api_key, settings.setup_complete)
+    hash_settings_secrets(settings)
+    after = (settings.ui_pass, settings.qbit_pass, settings.qbit_api_key, settings.setup_complete)
+    if not path.exists() or before != after:
         save_settings(settings, path)
     settings.xunbit_data_dir.mkdir(parents=True, exist_ok=True)
     settings.torrent_dir.mkdir(parents=True, exist_ok=True)

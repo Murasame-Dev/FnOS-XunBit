@@ -10,6 +10,8 @@
 - 暂停添加后改文件优先级，再开始下载
 - 自带管理台，用于连接设置、任务查看和手工添加
 - 支持飞牛两步验证：设置里打开「此账号使用双重验证」并填入密钥
+- 首次启动进入 Get Started，只设置登录用的账号密码；之后操作前需要登录
+- 管理台密码、qBittorrent 密码和 ApiKey 在本地只保存哈希
 
 ## 启动
 
@@ -53,7 +55,7 @@ docker compose up -d
 
 1. 下载工具选择 qBittorrent
 2. 地址填写 `http://<XunBit主机>:8080`
-3. ApiKey 填写 `config.json` 或管理台中的 `qbt_...`
+3. ApiKey 填写初次引导或管理台重新生成时显示的 `qbt_...`
 4. 保存路径需能映射到迅雷可见目录，例如 `/应用文件/xunlei/downloads/...`
 
 如果 ANI-RSS 使用 `/Media/...`，在管理台设置路径映射：
@@ -64,5 +66,6 @@ docker compose up -d
 ## 注意
 
 - 飞牛账号和两步验证密钥只放在本地 `config.json`
+- 管理台密码、qBittorrent 密码和 ApiKey 写入 `config.json` 前会做 PBKDF2 哈希
 - 迅雷有任务创建次数上限，触发后需要等待额度恢复
 - 下载中改名会先记录，任务完成后再尝试改文件名

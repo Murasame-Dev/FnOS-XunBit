@@ -4,12 +4,19 @@ import asyncio
 import json
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from xunbit.auth import (
+    clear_session_cookie,
+    complete_setup,
+    session_payload,
+    set_session_cookie,
+)
 from xunbit.config import Settings, get_settings, reload_settings, save_settings
 from xunbit.fnos.client import FnosError, OTP_RE, parse_totp_secret
+from xunbit.security import hash_secret, new_api_key, verify_secret
 from xunbit.service import DownloadService
 from xunbit.store import files_of, renames_of
 
@@ -22,12 +29,24 @@ class SettingsPayload(BaseModel):
     fnos_pass: str = ""
     fnos_twofa: bool = False
     fnos_totp_secret: str = ""
+    ui_user: str = ""
+    ui_pass: str = ""
     qbit_user: str
-    qbit_pass: str
-    qbit_api_key: str
+    qbit_pass: str = ""
+    qbit_api_key: str = ""
     default_save_path: str
     path_map_from: str = ""
     path_map_to: str = ""
+
+
+class SetupPayload(BaseModel):
+    ui_user: str
+    ui_pass: str
+
+
+class LoginPayload(BaseModel):
+    username: str
+    password: str
 
 
 class TwoFAPayload(BaseModel):
@@ -39,11 +58,52 @@ def _service(request: Request) -> DownloadService:
     return request.app.state.service
 
 
+@router.get("/setup")
+async def ui_setup_status() -> dict[str, Any]:
+    settings = get_settings()
+    return {
+        "setup_complete": settings.setup_complete,
+    }
+
+
+@router.post("/setup")
+async def ui_setup(payload: SetupPayload, request: Request, response: Response) -> dict[str, Any]:
+    settings = complete_setup(payload.model_dump())
+    _service(request).apply_settings(settings)
+    set_session_cookie(response, settings.ui_user)
+    return {
+        "setup_complete": True,
+        "authenticated": True,
+        "ui_user": settings.ui_user,
+    }
+
+
+@router.get("/session")
+async def ui_session(request: Request) -> dict[str, Any]:
+    return session_payload(request)
+
+
+@router.post("/login")
+async def ui_login(payload: LoginPayload, response: Response) -> dict[str, Any]:
+    settings = get_settings()
+    if not settings.setup_complete:
+        raise HTTPException(status_code=403, detail="请先完成初次启动引导")
+    if payload.username != settings.ui_user or not verify_secret(payload.password, settings.ui_pass):
+        raise HTTPException(status_code=401, detail="账号或密码不正确")
+    set_session_cookie(response, settings.ui_user)
+    return {"authenticated": True, "ui_user": settings.ui_user}
+
+
+@router.post("/logout")
+async def ui_logout(request: Request, response: Response) -> dict[str, str]:
+    clear_session_cookie(request, response)
+    return {"status": "ok"}
+
+
 @router.get("/status")
 async def ui_status(request: Request) -> dict[str, Any]:
     service = _service(request)
     status = await service.status()
-    status["qbit_api_key"] = service.settings.qbit_api_key
     status["listen"] = f"{service.settings.xunbit_host}:{service.settings.xunbit_port}"
     return status
 
@@ -57,9 +117,11 @@ async def ui_settings(request: Request) -> dict[str, Any]:
         "fnos_pass_set": bool(settings.fnos_pass),
         "fnos_twofa": settings.fnos_twofa,
         "fnos_totp_secret_set": bool(settings.fnos_totp_secret),
+        "ui_user": settings.ui_user,
+        "ui_pass_set": bool(settings.ui_pass),
         "qbit_user": settings.qbit_user,
-        "qbit_pass": settings.qbit_pass,
-        "qbit_api_key": settings.qbit_api_key,
+        "qbit_pass_set": bool(settings.qbit_pass),
+        "qbit_api_key_set": bool(settings.qbit_api_key),
         "default_save_path": settings.default_save_path,
         "path_map_from": settings.path_map_from,
         "path_map_to": settings.path_map_to,
@@ -77,8 +139,6 @@ async def ui_save_settings(payload: SettingsPayload, request: Request) -> dict[s
             "fnos_user": payload.fnos_user,
             "fnos_twofa": payload.fnos_twofa,
             "qbit_user": payload.qbit_user,
-            "qbit_pass": payload.qbit_pass,
-            "qbit_api_key": payload.qbit_api_key or current.qbit_api_key,
             "default_save_path": payload.default_save_path,
             "path_map_from": payload.path_map_from,
             "path_map_to": payload.path_map_to,
@@ -88,12 +148,38 @@ async def ui_save_settings(payload: SettingsPayload, request: Request) -> dict[s
         data["fnos_pass"] = payload.fnos_pass
     if payload.fnos_totp_secret.strip():
         data["fnos_totp_secret"] = parse_totp_secret(payload.fnos_totp_secret)
+    if payload.ui_user.strip():
+        data["ui_user"] = payload.ui_user.strip()
+    if payload.ui_pass:
+        data["ui_pass"] = hash_secret(payload.ui_pass)
+    if payload.qbit_pass:
+        data["qbit_pass"] = hash_secret(payload.qbit_pass)
+    issued_key = ""
+    if payload.qbit_api_key.strip():
+        issued_key = payload.qbit_api_key.strip()
+        if not issued_key.startswith("qbt_"):
+            raise HTTPException(status_code=400, detail="ApiKey 必须以 qbt_ 开头")
+        data["qbit_api_key"] = hash_secret(issued_key)
     data["fnos_otp"] = ""
     settings = Settings(**data)
     save_settings(settings)
     reload_settings()
     _service(request).apply_settings(get_settings())
-    return await ui_settings(request)
+    result = await ui_settings(request)
+    if issued_key:
+        result["qbit_api_key"] = issued_key
+    return result
+
+
+@router.post("/apikey")
+async def ui_rotate_apikey(request: Request) -> dict[str, str]:
+    settings = get_settings()
+    api_key = new_api_key()
+    settings.qbit_api_key = hash_secret(api_key)
+    save_settings(settings)
+    reload_settings()
+    _service(request).apply_settings(get_settings())
+    return {"qbit_api_key": api_key}
 
 
 @router.post("/2fa/verify")
@@ -125,7 +211,6 @@ def _serialize_tasks(service: DownloadService) -> list[dict[str, Any]]:
 async def _snapshot(request: Request) -> dict[str, Any]:
     service = _service(request)
     status = await service.status()
-    status["qbit_api_key"] = service.settings.qbit_api_key
     status["listen"] = f"{service.settings.xunbit_host}:{service.settings.xunbit_port}"
     await service.sync()
     return {"status": status, "tasks": _serialize_tasks(service)}
@@ -150,7 +235,6 @@ async def ui_stream(request: Request) -> StreamingResponse:
                 service = _service(request)
                 if last_status is None or ticks % 4 == 0:
                     last_status = await service.status()
-                    last_status["qbit_api_key"] = service.settings.qbit_api_key
                     last_status["listen"] = f"{service.settings.xunbit_host}:{service.settings.xunbit_port}"
                 await service.sync()
                 payload = {"status": last_status, "tasks": _serialize_tasks(service)}

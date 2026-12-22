@@ -5,7 +5,6 @@ export type Status = {
   device_name: string
   target: string
   error: string
-  qbit_api_key: string
   listen: string
   roots: { id: string; name: string; alias?: string; real?: string }[]
 }
@@ -16,13 +15,22 @@ export type Settings = {
   fnos_pass_set: boolean
   fnos_twofa: boolean
   fnos_totp_secret_set: boolean
+  ui_user: string
+  ui_pass_set: boolean
   qbit_user: string
-  qbit_pass: string
-  qbit_api_key: string
+  qbit_pass_set: boolean
+  qbit_api_key_set: boolean
+  qbit_api_key?: string
   default_save_path: string
   path_map_from: string
   path_map_to: string
   port: number
+}
+
+export type Session = {
+  setup_complete: boolean
+  authenticated: boolean
+  ui_user: string
 }
 
 export type Task = {
@@ -42,7 +50,7 @@ export type Task = {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init)
+  const response = await fetch(path, { credentials: "include", ...init })
   if (!response.ok) {
     const text = await response.text()
     throw new Error(text || `HTTP ${response.status}`)
@@ -57,6 +65,22 @@ export type StreamPayload = {
 }
 
 export const api = {
+  session: () => request<Session>("/api/ui/session"),
+  setupStatus: () => request<{ setup_complete: boolean }>("/api/ui/setup"),
+  setup: (payload: Record<string, string>) =>
+    request<{ ui_user: string }>("/api/ui/setup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  login: (username: string, password: string) =>
+    request<Session>("/api/ui/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    }),
+  logout: () => request<{ status: string }>("/api/ui/logout", { method: "POST" }),
+  rotateApiKey: () => request<{ qbit_api_key: string }>("/api/ui/apikey", { method: "POST" }),
   status: () => request<Status>("/api/ui/status"),
   settings: () => request<Settings>("/api/ui/settings"),
   saveSettings: (payload: Record<string, string | boolean>) =>

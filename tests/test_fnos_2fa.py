@@ -231,6 +231,9 @@ def test_verify_endpoint_rejects_short_code(tmp_path: Path, monkeypatch) -> None
     write_test_config(tmp_path, monkeypatch)
     app = create_app()
     with TestClient(app) as client:
+        from conftest import login_ui
+
+        login_ui(client)
         response = client.post("/api/ui/2fa/verify", json={"code": "12"})
         assert response.status_code == 400
         assert "6 位" in response.text

@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import {
   DownloadIcon,
-  FolderDownIcon,
   PauseIcon,
   PlayIcon,
   PlusIcon,
@@ -11,7 +10,9 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 
-import { api, type Settings, type Status, type StreamPayload, type Task } from "@/lib/api"
+import { api, type Session, type Settings, type Status, type StreamPayload, type Task } from "@/lib/api"
+import { ThemeToggle } from "@/components/theme-toggle"
+import { useTheme } from "@/components/theme-provider"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -111,7 +112,7 @@ export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [loading, setLoading] = useState(true)
   const [selectedHash, setSelectedHash] = useState<string | null>(null)
-
+  const [session, setSession] = useState<Session | null>(null)
   async function refresh() {
     try {
       const [nextStatus, nextTasks, nextSettings] = await Promise.all([
@@ -130,8 +131,15 @@ export default function App() {
   }
 
   useEffect(() => {
+    void api.session().then(setSession).catch(() => {
+      setSession({ setup_complete: false, authenticated: false, ui_user: "" })
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!session?.authenticated) return
     void api.settings().then(setSettings).catch(() => undefined)
-    const source = new EventSource("/api/ui/stream")
+    const source = new EventSource("/api/ui/stream", { withCredentials: true })
     source.onmessage = (event) => {
       try {
         const payload = JSON.parse(event.data) as StreamPayload
@@ -152,7 +160,7 @@ export default function App() {
       }
     }
     return () => source.close()
-  }, [])
+  }, [session?.authenticated])
 
   const selected = tasks.find((task) => task.hash === selectedHash) ?? null
 
@@ -161,13 +169,42 @@ export default function App() {
     [tasks]
   )
 
+  if (!session) {
+    return (
+      <div className="flex min-h-svh items-center justify-center text-sm text-muted-foreground">
+        正在检查登录状态…
+      </div>
+    )
+  }
+
+  if (!session.setup_complete) {
+    return (
+      <GetStarted
+        onDone={async () => {
+          setSession(await api.session())
+        }}
+      />
+    )
+  }
+
+  if (!session.authenticated) {
+    return (
+      <LoginView
+        username={session.ui_user}
+        onDone={async () => {
+          setSession(await api.session())
+        }}
+      />
+    )
+  }
+
   return (
     <TooltipProvider>
       <SidebarProvider>
         <Sidebar>
           <SidebarHeader className="gap-1 px-3 py-4">
             <div className="flex items-center gap-2 px-1">
-              <FolderDownIcon />
+              <img src="/favicon.svg" alt="" className="size-7 rounded-md" />
               <div className="flex flex-col">
                 <span className="font-medium">XunBit</span>
                 <span className="text-xs text-muted-foreground">迅雷 qBit 适配</span>
@@ -221,6 +258,17 @@ export default function App() {
                 ANI-RSS 把这里当作 qBittorrent 使用
               </p>
             </div>
+            <ThemeToggle />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={async () => {
+                await api.logout()
+                setSession(await api.session())
+              }}
+            >
+              退出
+            </Button>
             <Button variant="outline" size="sm" onClick={() => void refresh()}>
               <RefreshCwIcon data-icon="inline-start" />
               刷新
@@ -277,6 +325,136 @@ export default function App() {
         <Toaster />
       </SidebarProvider>
     </TooltipProvider>
+  )
+}
+
+function AuthShell({
+  title,
+  description,
+  children,
+}: {
+  title: string
+  description: string
+  children: ReactNode
+}) {
+  return (
+    <div className="flex min-h-svh items-center justify-center bg-background p-4">
+      <Card className="w-full max-w-lg">
+        <CardHeader>
+          <div className="mb-2 flex items-center gap-2">
+            <img src="/favicon.svg" alt="" className="size-8 rounded-md" />
+            <span className="font-medium">XunBit</span>
+          </div>
+          <CardTitle>{title}</CardTitle>
+          <CardDescription>{description}</CardDescription>
+        </CardHeader>
+        <CardContent>{children}</CardContent>
+      </Card>
+    </div>
+  )
+}
+
+function GetStarted({ onDone }: { onDone: () => Promise<void> }) {
+  const [form, setForm] = useState({
+    ui_user: "admin",
+    ui_pass: "",
+  })
+  const [saving, setSaving] = useState(false)
+
+  async function submit() {
+    setSaving(true)
+    try {
+      await api.setup(form)
+      toast.success("初次配置已完成")
+      await onDone()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "配置失败")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <AuthShell title="Get Started" description="第一次启动只需要设置登录用的账号和密码。">
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="setup_ui_user">账号</FieldLabel>
+          <Input
+            id="setup_ui_user"
+            value={form.ui_user}
+            onChange={(event) => setForm({ ...form, ui_user: event.target.value })}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="setup_ui_pass">密码</FieldLabel>
+          <Input
+            id="setup_ui_pass"
+            type="password"
+            value={form.ui_pass}
+            onChange={(event) => setForm({ ...form, ui_pass: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && form.ui_user && form.ui_pass) void submit()
+            }}
+          />
+        </Field>
+        <Button disabled={saving || !form.ui_user || !form.ui_pass} onClick={() => void submit()}>
+          完成配置
+        </Button>
+      </FieldGroup>
+    </AuthShell>
+  )
+}
+
+function LoginView({
+  username,
+  onDone,
+}: {
+  username: string
+  onDone: () => Promise<void>
+}) {
+  const [form, setForm] = useState({ username: username || "", password: "" })
+  const [saving, setSaving] = useState(false)
+
+  async function submit() {
+    setSaving(true)
+    try {
+      await api.login(form.username, form.password)
+      await onDone()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "登录失败")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <AuthShell title="登录 XunBit" description="进行任务和设置操作前，需要输入管理台账号密码。">
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="login_user">账号</FieldLabel>
+          <Input
+            id="login_user"
+            value={form.username}
+            onChange={(event) => setForm({ ...form, username: event.target.value })}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="login_pass">密码</FieldLabel>
+          <Input
+            id="login_pass"
+            type="password"
+            value={form.password}
+            onChange={(event) => setForm({ ...form, password: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") void submit()
+            }}
+          />
+        </Field>
+        <Button disabled={saving || !form.username || !form.password} onClick={() => void submit()}>
+          登录
+        </Button>
+      </FieldGroup>
+    </AuthShell>
   )
 }
 
@@ -501,15 +679,18 @@ function SettingsView({
   status: Status | null
   onSaved: () => Promise<void>
 }) {
+  const { theme, setTheme } = useTheme()
   const [form, setForm] = useState({
     fnos_url: settings.fnos_url,
     fnos_user: settings.fnos_user,
     fnos_pass: "",
     fnos_twofa: settings.fnos_twofa,
     fnos_totp_secret: "",
+    ui_user: settings.ui_user,
+    ui_pass: "",
     qbit_user: settings.qbit_user,
-    qbit_pass: settings.qbit_pass,
-    qbit_api_key: settings.qbit_api_key,
+    qbit_pass: "",
+    qbit_api_key: "",
     default_save_path: settings.default_save_path,
     path_map_from: settings.path_map_from,
     path_map_to: settings.path_map_to,
@@ -521,8 +702,11 @@ function SettingsView({
   async function save() {
     setSaving(true)
     try {
-      await api.saveSettings(form)
+      const saved = await api.saveSettings(form)
       toast.success("设置已保存")
+      if (saved.qbit_api_key) {
+        toast.success(`新的 ApiKey：${saved.qbit_api_key}`)
+      }
       await onSaved()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "保存失败")
@@ -554,6 +738,36 @@ function SettingsView({
         </CardHeader>
         <CardContent>
           <FieldGroup>
+            <Field>
+              <FieldLabel>外观</FieldLabel>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={theme === "light" ? "default" : "outline"}
+                  onClick={() => setTheme("light")}
+                >
+                  浅色
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={theme === "dark" ? "default" : "outline"}
+                  onClick={() => setTheme("dark")}
+                >
+                  深色
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={theme === "system" ? "default" : "outline"}
+                  onClick={() => setTheme("system")}
+                >
+                  跟随系统
+                </Button>
+              </div>
+              <FieldDescription>立即生效，并记住这次选择。</FieldDescription>
+            </Field>
             <Field>
               <FieldLabel htmlFor="fnos_url">飞牛地址</FieldLabel>
               <Input
@@ -638,13 +852,67 @@ function SettingsView({
               </Field>
             ) : null}
             <Field>
-              <FieldLabel htmlFor="qbit_api_key">qBittorrent ApiKey</FieldLabel>
+              <FieldLabel htmlFor="ui_user">管理台账号</FieldLabel>
               <Input
-                id="qbit_api_key"
-                value={form.qbit_api_key}
-                onChange={(event) => setForm({ ...form, qbit_api_key: event.target.value })}
+                id="ui_user"
+                value={form.ui_user}
+                onChange={(event) => setForm({ ...form, ui_user: event.target.value })}
               />
-              <FieldDescription>ANI-RSS 要求以 qbt_ 开头。</FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="ui_pass">管理台密码</FieldLabel>
+              <Input
+                id="ui_pass"
+                type="password"
+                value={form.ui_pass}
+                placeholder={settings.ui_pass_set ? "已保存，留空则不修改" : ""}
+                onChange={(event) => setForm({ ...form, ui_pass: event.target.value })}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="qbit_user">qBittorrent 账号</FieldLabel>
+              <Input
+                id="qbit_user"
+                value={form.qbit_user}
+                onChange={(event) => setForm({ ...form, qbit_user: event.target.value })}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="qbit_pass">qBittorrent 密码</FieldLabel>
+              <Input
+                id="qbit_pass"
+                type="password"
+                value={form.qbit_pass}
+                placeholder={settings.qbit_pass_set ? "已保存，留空则不修改" : ""}
+                onChange={(event) => setForm({ ...form, qbit_pass: event.target.value })}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="qbit_api_key">qBittorrent ApiKey</FieldLabel>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  id="qbit_api_key"
+                  value={form.qbit_api_key}
+                  placeholder={settings.qbit_api_key_set ? "已哈希保存，留空则不修改" : "qbt_..."}
+                  onChange={(event) => setForm({ ...form, qbit_api_key: event.target.value })}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={async () => {
+                    try {
+                      const rotated = await api.rotateApiKey()
+                      setForm({ ...form, qbit_api_key: rotated.qbit_api_key })
+                      toast.success("已生成新的 ApiKey，请立即复制")
+                    } catch (error) {
+                      toast.error(error instanceof Error ? error.message : "生成失败")
+                    }
+                  }}
+                >
+                  重新生成
+                </Button>
+              </div>
+              <FieldDescription>ANI-RSS 要求以 qbt_ 开头。本地只保存哈希，明文只在生成时显示一次。</FieldDescription>
             </Field>
             <Field>
               <FieldLabel htmlFor="default_save_path">默认保存位置</FieldLabel>
