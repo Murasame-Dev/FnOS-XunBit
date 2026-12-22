@@ -62,8 +62,18 @@ fnOS：`1.2.1202`，主机名 `Lsrl-Test`
 - 删除任务：`DELETE /drive/v1/tasks?space=...&task_ids=...`
 - 完成后改名：`PATCH /drive/v1/files/{id}`，body `{id,name,space}`
 
+## 完成后移动
+
+飞牛社区版迅雷没有可用的跨目录移动接口。XunBit 在任务完成后改走 fnOS 文件管理：
+
+- 应用目录：`appcgi.filestor.getAppDirList`，本机为 `vol1/@appshare/xunlei`
+- 真实下载目录：`/vol1/@appshare/xunlei/downloads`
+- 移动：`file.mv`，`files` 为源路径数组，`pathTo` 为目标目录
+- 该接口可以把文件从迅雷应用目录移到用户目录，例如 `/vol1/1001/...`
+
 ## 限制
 
 - 迅雷对任务创建次数有上限，连续探测后会返回 `task_create_count_limit`
 - 官方迅雷没有独立端口，必须走 fnOS `5666`
 - `.torrent` 在适配器内本地解析并转成 magnet，再交给迅雷
+- 迅雷只能写入下载根目录；最终保存位置若不在该根目录内，需要先下到临时目录再移动

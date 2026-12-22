@@ -12,6 +12,44 @@ PHASE_TO_STATE = {
 }
 
 
+def normalize_path(path: str) -> str:
+    text = (path or "").replace("\\", "/").strip()
+    if not text:
+        return ""
+    if not text.startswith("/"):
+        text = "/" + text
+    while "//" in text:
+        text = text.replace("//", "/")
+    if text != "/":
+        text = text.rstrip("/")
+    return text
+
+
+def join_path(base: str, *parts: str) -> str:
+    current = normalize_path(base)
+    for part in parts:
+        for segment in str(part or "").replace("\\", "/").split("/"):
+            if not segment or segment == ".":
+                continue
+            if segment == "..":
+                raise ValueError("路径不能包含 ..")
+            current = f"{current}/{segment}" if current != "/" else f"/{segment}"
+    return current
+
+
+def rewrite_prefix(path: str, source_prefix: str, target_prefix: str) -> str:
+    normalized = normalize_path(path)
+    src = normalize_path(source_prefix)
+    dst = normalize_path(target_prefix)
+    if not normalized or not src or not dst:
+        return normalized
+    if normalized == src:
+        return dst
+    if normalized.startswith(src + "/"):
+        return dst + normalized[len(src) :]
+    return normalized
+
+
 def map_path(path: str, source_prefix: str, target_prefix: str) -> str:
     if not path:
         return path
@@ -22,6 +60,25 @@ def map_path(path: str, source_prefix: str, target_prefix: str) -> str:
         if normalized == src or normalized.startswith(src + "/"):
             return dst + normalized[len(src) :]
     return normalized
+
+
+def to_fnos_path(path: str, alias_root: str, real_root: str, fnos_root: str) -> str:
+    mapped = normalize_path(path)
+    if not mapped:
+        return mapped
+    if mapped.startswith("/vol"):
+        return mapped
+    mapped = rewrite_prefix(mapped, alias_root, fnos_root)
+    mapped = rewrite_prefix(mapped, real_root, fnos_root)
+    mapped = rewrite_prefix(mapped, "/应用文件/xunlei/downloads", fnos_root)
+    mapped = rewrite_prefix(mapped, "/var/apps/xunlei/shares/downloads", fnos_root)
+    return mapped
+
+
+def is_under(path: str, root: str) -> bool:
+    current = normalize_path(path)
+    base = normalize_path(root)
+    return bool(current and base and (current == base or current.startswith(base + "/")))
 
 
 def xunlei_progress(task: dict[str, Any]) -> tuple[float, int, int, int]:

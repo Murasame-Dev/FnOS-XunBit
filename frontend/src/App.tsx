@@ -644,7 +644,7 @@ function AddView({
               value={savepath}
               onChange={(event) => setSavepath(event.target.value)}
             />
-            <FieldDescription>使用迅雷可见路径，例如 /应用文件/xunlei/downloads/番剧。</FieldDescription>
+            <FieldDescription>最终保存位置。可以是迅雷目录，也可以是飞牛账号能写入的路径，例如 /vol1/1001/番剧。</FieldDescription>
           </Field>
           <Field>
             <FieldLabel htmlFor="category">分类</FieldLabel>
@@ -923,6 +923,9 @@ function SettingsView({
                 value={form.default_save_path}
                 onChange={(event) => setForm({ ...form, default_save_path: event.target.value })}
               />
+              <FieldDescription>
+                最终保存位置可以是迅雷目录，也可以是当前飞牛账号能写入的路径，例如 `/vol1/1001/番剧`。如果最终位置不在迅雷下载根目录里，会先下到临时目录或迅雷默认目录，完成后再移动。
+              </FieldDescription>
             </Field>
             <Field orientation="horizontal">
               <Switch
@@ -942,7 +945,7 @@ function SettingsView({
                   onChange={(event) => setForm({ ...form, temp_path: event.target.value })}
                 />
                 <FieldDescription>
-                  开启后将使用这里指定的临时下载位置，最终下载位置不受影响。ANI-RSS 打开「qB 保存路径」时会走这项配置。
+                  迅雷会先写到这个临时目录。下载完成后，XunBit 会通过飞牛文件接口把文件移到最终保存位置。临时目录需要放在迅雷可见路径下，例如 `/应用文件/xunlei/downloads/incomplete`。
                 </FieldDescription>
               </Field>
             ) : null}

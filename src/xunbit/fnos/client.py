@@ -209,6 +209,16 @@ class FnosClient:
                 return await self._signed_call(req, payload or {}, timeout)
             raise
 
+    async def request_all(self, req: str, payload: dict[str, Any] | None = None, timeout: float = 20) -> list[dict[str, Any]]:
+        await self.ensure_login()
+        try:
+            return await self._signed_call_all(req, payload or {}, timeout)
+        except FnosError as exc:
+            if "135168" in str(exc) or "token" in str(exc).lower():
+                await self.relogin()
+                return await self._signed_call_all(req, payload or {}, timeout)
+            raise
+
     async def _ensure_session(self, force_password: bool = False) -> None:
         if self.token and self.secret and not force_password:
             return
@@ -391,7 +401,7 @@ class FnosClient:
             ).decode(),
         }
 
-    async def _signed_call(self, req: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+    async def _open_signed(self, timeout: float) -> Any:
         if not self.secret or not self.token:
             raise FnosError("fnOS session is not ready")
         ws = await websockets.connect(
@@ -416,14 +426,40 @@ class FnosClient:
                     await self._token_login(ws, hello["si"], timeout)
                 else:
                     raise FnosError(f"fnOS authToken failed: {auth_resp}")
+            return ws
+        except Exception:
+            try:
+                await ws.close()
+            except Exception:
+                pass
+            raise
 
+    async def _signed_call(self, req: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+        packets = await self._signed_call_all(req, payload, timeout)
+        return packets[-1] if packets else {}
+
+    async def _signed_call_all(self, req: str, payload: dict[str, Any], timeout: float) -> list[dict[str, Any]]:
+        ws = await self._open_signed(timeout)
+        try:
             req_id = _reqid()
             message = {"reqid": req_id, "req": req, **payload}
             await self._send_signed(ws, message)
-            response = await self._recv_for(ws, req_id, timeout)
-            if response.get("result") == "fail":
-                raise FnosError(f"{req} failed: {response.get('errno')} {response.get('errmsg') or ''}".strip())
-            return response
+            packets: list[dict[str, Any]] = []
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                raw = await asyncio.wait_for(ws.recv(), timeout=timeout)
+                data = json.loads(raw)
+                if data.get("reqid") != req_id:
+                    continue
+                packets.append(data)
+                if data.get("result") in {"succ", "fail"}:
+                    break
+            if not packets:
+                raise FnosError(f"timeout waiting for {req}")
+            last = packets[-1]
+            if last.get("result") == "fail":
+                raise FnosError(f"{req} failed: {last.get('errno')} {last.get('errmsg') or ''}".strip())
+            return packets
         finally:
             try:
                 await ws.close()
