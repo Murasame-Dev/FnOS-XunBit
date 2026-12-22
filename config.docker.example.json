@@ -14,6 +14,8 @@
   "qbit_pass": "",
   "qbit_api_key": "",
   "default_save_path": "/应用文件/xunlei/downloads",
+  "temp_path_enabled": false,
+  "temp_path": "",
   "path_map_from": "",
   "path_map_to": ""
 }

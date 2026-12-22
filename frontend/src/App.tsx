@@ -692,6 +692,8 @@ function SettingsView({
     qbit_pass: "",
     qbit_api_key: "",
     default_save_path: settings.default_save_path,
+    temp_path_enabled: settings.temp_path_enabled,
+    temp_path: settings.temp_path,
     path_map_from: settings.path_map_from,
     path_map_to: settings.path_map_to,
   })
@@ -922,6 +924,28 @@ function SettingsView({
                 onChange={(event) => setForm({ ...form, default_save_path: event.target.value })}
               />
             </Field>
+            <Field orientation="horizontal">
+              <Switch
+                id="temp_path_enabled"
+                checked={form.temp_path_enabled}
+                onCheckedChange={(checked) => setForm({ ...form, temp_path_enabled: checked })}
+              />
+              <FieldLabel htmlFor="temp_path_enabled">启用临时下载位置</FieldLabel>
+            </Field>
+            {form.temp_path_enabled ? (
+              <Field>
+                <FieldLabel htmlFor="temp_path">临时下载位置</FieldLabel>
+                <Input
+                  id="temp_path"
+                  value={form.temp_path}
+                  placeholder="/应用文件/xunlei/downloads/incomplete"
+                  onChange={(event) => setForm({ ...form, temp_path: event.target.value })}
+                />
+                <FieldDescription>
+                  开启后将使用这里指定的临时下载位置，最终下载位置不受影响。ANI-RSS 打开「qB 保存路径」时会走这项配置。
+                </FieldDescription>
+              </Field>
+            ) : null}
             <Field>
               <FieldLabel htmlFor="path_map_from">路径映射来源</FieldLabel>
               <Input

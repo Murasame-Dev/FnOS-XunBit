@@ -22,6 +22,8 @@ export type Settings = {
   qbit_api_key_set: boolean
   qbit_api_key?: string
   default_save_path: string
+  temp_path_enabled: boolean
+  temp_path: string
   path_map_from: string
   path_map_to: string
   port: number

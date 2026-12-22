@@ -170,3 +170,37 @@ def test_qbit_compat_endpoints(tmp_path: Path, monkeypatch) -> None:
         assert created.status_code == 200
         cats = client.get("/api/v2/torrents/categories", headers=headers).json()
         assert "ani-rss" in cats
+
+
+def test_temp_download_path_keeps_final_save_path(tmp_path: Path, monkeypatch) -> None:
+    from conftest import write_test_config
+
+    write_test_config(
+        tmp_path,
+        monkeypatch,
+        temp_path_enabled=True,
+        temp_path="/应用文件/xunlei/downloads/incomplete",
+    )
+    app = create_app()
+    headers = {"Authorization": "Bearer qbt_testkeytestkeytestkey12"}
+    with TestClient(app) as client:
+        prefs = client.get("/api/v2/app/preferences", headers=headers).json()
+        assert prefs["temp_path_enabled"] is True
+        assert prefs["temp_path"] == "/应用文件/xunlei/downloads/incomplete"
+
+        files = {"torrents": ("cccccccccccccccccccccccccccccccccccccccc.torrent", _torrent_bytes(), "application/x-bittorrent")}
+        added = client.post(
+            "/api/v2/torrents/add",
+            headers=headers,
+            data={
+                "savepath": "/应用文件/xunlei/downloads/番剧",
+                "useDownloadPath": "true",
+                "paused": "true",
+                "stopped": "true",
+            },
+            files=files,
+        )
+        assert added.status_code == 200
+        item = client.get("/api/v2/torrents/info", headers=headers).json()[0]
+        assert item["save_path"] == "/应用文件/xunlei/downloads/番剧"
+        assert item["download_path"] == "/应用文件/xunlei/downloads/incomplete"

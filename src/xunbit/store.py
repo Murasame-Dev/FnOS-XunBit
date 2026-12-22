@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     added_on INTEGER NOT NULL,
     completion_on INTEGER NOT NULL DEFAULT 0,
     content_path TEXT NOT NULL DEFAULT '',
+    download_path TEXT NOT NULL DEFAULT '',
     auto_tmm INTEGER NOT NULL DEFAULT 0,
     dl_limit INTEGER NOT NULL DEFAULT 0,
     up_limit INTEGER NOT NULL DEFAULT 0,
@@ -74,6 +75,7 @@ class Store:
     def _ensure_columns(self, conn: sqlite3.Connection) -> None:
         existing = {row[1] for row in conn.execute("PRAGMA table_info(tasks)").fetchall()}
         extras = {
+            "download_path": "TEXT NOT NULL DEFAULT ''",
             "auto_tmm": "INTEGER NOT NULL DEFAULT 0",
             "dl_limit": "INTEGER NOT NULL DEFAULT 0",
             "up_limit": "INTEGER NOT NULL DEFAULT 0",
@@ -115,6 +117,7 @@ class Store:
             "added_on",
             "completion_on",
             "content_path",
+            "download_path",
             "auto_tmm",
             "dl_limit",
             "up_limit",
@@ -130,6 +133,7 @@ class Store:
         ]
         payload = {key: task.get(key) for key in fields}
         defaults = {
+            "download_path": "",
             "auto_tmm": 0,
             "dl_limit": 0,
             "up_limit": 0,

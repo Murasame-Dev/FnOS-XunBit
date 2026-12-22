@@ -19,6 +19,8 @@ def write_test_config(tmp_path: Path, monkeypatch, **overrides) -> Path:
         "qbit_pass": "adminadmin",
         "qbit_api_key": "qbt_testkeytestkeytestkey12",
         "default_save_path": "/应用文件/xunlei/downloads",
+        "temp_path_enabled": False,
+        "temp_path": "",
         "path_map_from": "",
         "path_map_to": "",
     }

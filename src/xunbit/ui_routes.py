@@ -35,6 +35,8 @@ class SettingsPayload(BaseModel):
     qbit_pass: str = ""
     qbit_api_key: str = ""
     default_save_path: str
+    temp_path_enabled: bool = False
+    temp_path: str = ""
     path_map_from: str = ""
     path_map_to: str = ""
 
@@ -123,6 +125,8 @@ async def ui_settings(request: Request) -> dict[str, Any]:
         "qbit_pass_set": bool(settings.qbit_pass),
         "qbit_api_key_set": bool(settings.qbit_api_key),
         "default_save_path": settings.default_save_path,
+        "temp_path_enabled": settings.temp_path_enabled,
+        "temp_path": settings.temp_path,
         "path_map_from": settings.path_map_from,
         "path_map_to": settings.path_map_to,
         "port": settings.xunbit_port,
@@ -140,6 +144,8 @@ async def ui_save_settings(payload: SettingsPayload, request: Request) -> dict[s
             "fnos_twofa": payload.fnos_twofa,
             "qbit_user": payload.qbit_user,
             "default_save_path": payload.default_save_path,
+            "temp_path_enabled": payload.temp_path_enabled,
+            "temp_path": payload.temp_path,
             "path_map_from": payload.path_map_from,
             "path_map_to": payload.path_map_to,
         }

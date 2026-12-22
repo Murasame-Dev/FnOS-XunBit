@@ -73,6 +73,14 @@ def _ok() -> PlainTextResponse:
     return PlainTextResponse("")
 
 
+def _resolve_download_path(form: Any, service: DownloadService) -> str:
+    requested = form.get("useDownloadPath")
+    enabled = service.settings.temp_path_enabled if requested in (None, "") else _truthy(requested)
+    if not enabled:
+        return ""
+    return str(form.get("downloadPath") or service.settings.temp_path or "").strip()
+
+
 def _preferences(service: DownloadService) -> dict[str, Any]:
     stored = service.store.get_kv("preferences", "")
     data: dict[str, Any] = {}
@@ -97,8 +105,8 @@ def _preferences(service: DownloadService) -> dict[str, Any]:
         "save_path_changed_tmm_enabled": False,
         "category_changed_tmm_enabled": False,
         "save_path": save_path,
-        "temp_path_enabled": False,
-        "temp_path": save_path,
+        "temp_path_enabled": bool(service.settings.temp_path_enabled),
+        "temp_path": service.settings.temp_path or save_path,
         "scan_dirs": {},
         "export_dir": "",
         "export_dir_fin": "",
@@ -269,6 +277,17 @@ async def set_preferences(
                 service.store.set_kv("add_trackers", str(data.get("add_trackers") or ""))
             if data.get("save_path"):
                 service.store.set_kv("save_path", str(data["save_path"]))
+            if "temp_path_enabled" in data or "temp_path" in data:
+                settings = get_settings()
+                if "temp_path_enabled" in data:
+                    settings.temp_path_enabled = bool(data.get("temp_path_enabled"))
+                if "temp_path" in data:
+                    settings.temp_path = str(data.get("temp_path") or "")
+                from xunbit.config import reload_settings, save_settings
+
+                save_settings(settings)
+                reload_settings()
+                service.apply_settings(get_settings())
             if "dl_limit" in data:
                 service.store.set_kv("dl_limit", str(int(data.get("dl_limit") or 0)))
             if "up_limit" in data:
@@ -310,8 +329,7 @@ async def torrents_add(
     form = await request.form()
     urls = str(form.get("urls") or "")
     save_path = str(form.get("savepath") or form.get("save_path") or service.settings.default_save_path)
-    if _truthy(form.get("useDownloadPath")) and form.get("downloadPath"):
-        save_path = str(form.get("downloadPath"))
+    download_path = _resolve_download_path(form, service)
     category = str(form.get("category") or "")
     tags = str(form.get("tags") or "")
     rename = str(form.get("rename") or "")
@@ -326,6 +344,7 @@ async def torrents_add(
         "seq_dl": 1 if _truthy(form.get("sequentialDownload")) else 0,
         "f_l_piece_prio": 1 if _truthy(form.get("firstLastPiecePrio")) else 0,
         "force_start": 1 if _truthy(form.get("forced")) else 0,
+        "download_path": download_path,
     }
 
     added = 0
@@ -412,6 +431,7 @@ async def torrents_properties(request: Request, service: DownloadService = Depen
     info = service.torrent_info(task)
     return {
         "save_path": info["save_path"],
+        "download_path": info.get("download_path") or "",
         "creation_date": info["added_on"],
         "piece_size": 0,
         "comment": "",

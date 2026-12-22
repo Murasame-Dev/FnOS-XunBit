@@ -254,7 +254,8 @@ class DownloadService:
             return
 
         save_path = task.get("save_path") or self.settings.default_save_path
-        mapped = map_path(save_path, self.settings.path_map_from, self.settings.path_map_to)
+        work_path = task.get("download_path") or save_path
+        mapped = map_path(work_path, self.settings.path_map_from, self.settings.path_map_to)
         folder_id, folder_path = await self.xunlei.resolve_folder(mapped, create=True)
         files = files_of(task)
         selected = [int(item["index"]) for item in files if int(item.get("priority") or 1) > 0]
@@ -284,6 +285,7 @@ class DownloadService:
             xunlei_id=remote.get("id") or "",
             xunlei_type=remote.get("type") or "user#download-url",
             save_path=save_path,
+            content_path=work_path,
             state="queuedDL",
             error="",
         )
@@ -390,6 +392,10 @@ class DownloadService:
                 updates["completion_on"] = now_ts()
                 updates["progress"] = 1
                 await self._apply_renames(task)
+                moved = await self._move_to_save_path(task)
+                if moved:
+                    updates["download_path"] = ""
+                    updates["content_path"] = task.get("save_path") or self.settings.default_save_path
             self.store.update_task(task["hash"], **updates)
 
     def torrent_info(self, task: dict[str, Any]) -> dict[str, Any]:
@@ -416,7 +422,8 @@ class DownloadService:
             "category": task.get("category") or "",
             "completed": completed,
             "completion_on": int(task.get("completion_on") or 0),
-            "content_path": task.get("content_path") or save_path,
+            "content_path": task.get("content_path") or task.get("download_path") or save_path,
+            "download_path": task.get("download_path") or "",
             "dl_limit": int(task.get("dl_limit") or 0) or -1,
             "dlspeed": speed,
             "downloaded": completed,
@@ -500,6 +507,7 @@ class DownloadService:
             "added_on": existing.get("added_on", now_ts()) if existing else now_ts(),
             "completion_on": existing.get("completion_on", 0) if existing else 0,
             "content_path": save_path or self.settings.default_save_path,
+            "download_path": existing.get("download_path", "") if existing else "",
             "auto_tmm": existing.get("auto_tmm", 0) if existing else 0,
             "dl_limit": existing.get("dl_limit", 0) if existing else 0,
             "up_limit": existing.get("up_limit", 0) if existing else 0,
@@ -521,23 +529,28 @@ class DownloadService:
             if tag not in current:
                 self.store.save_tags(current + [tag])
 
+    def _working_path(self, task: dict[str, Any]) -> str:
+        return task.get("download_path") or task.get("save_path") or self.settings.default_save_path
+
     async def _delete_files_for(self, task: dict[str, Any]) -> None:
-        save_path = task.get("save_path") or self.settings.default_save_path
-        mapped = map_path(save_path, self.settings.path_map_from, self.settings.path_map_to)
-        try:
-            folder_id, _ = await self.xunlei.resolve_folder(mapped, create=False)
-        except Exception:
-            return
-        child = await self.xunlei.find_child(folder_id, task.get("name") or "")
-        if child and child.get("id"):
-            await self.xunlei.delete_file(child["id"])
+        for path in [task.get("download_path"), task.get("save_path") or self.settings.default_save_path]:
+            if not path:
+                continue
+            mapped = map_path(path, self.settings.path_map_from, self.settings.path_map_to)
+            try:
+                folder_id, _ = await self.xunlei.resolve_folder(mapped, create=False)
+            except Exception:
+                continue
+            child = await self.xunlei.find_child(folder_id, task.get("name") or "")
+            if child and child.get("id"):
+                await self.xunlei.delete_file(child["id"])
 
     async def _apply_renames(self, task: dict[str, Any]) -> None:
         mapping = renames_of(task)
         if not mapping:
             return
-        save_path = task.get("save_path") or self.settings.default_save_path
-        mapped = map_path(save_path, self.settings.path_map_from, self.settings.path_map_to)
+        work_path = self._working_path(task)
+        mapped = map_path(work_path, self.settings.path_map_from, self.settings.path_map_to)
         try:
             folder_id, _ = await self.xunlei.resolve_folder(mapped, create=False)
         except Exception:
@@ -555,6 +568,34 @@ class DownloadService:
                     await self.xunlei.rename_file(node["id"], target_name)
                 except Exception:
                     continue
+
+    async def _move_to_save_path(self, task: dict[str, Any]) -> bool:
+        download_path = task.get("download_path") or ""
+        save_path = task.get("save_path") or self.settings.default_save_path
+        if not download_path or download_path.rstrip("/") == save_path.rstrip("/"):
+            return False
+        src = map_path(download_path, self.settings.path_map_from, self.settings.path_map_to)
+        dst = map_path(save_path, self.settings.path_map_from, self.settings.path_map_to)
+        try:
+            src_id, _ = await self.xunlei.resolve_folder(src, create=False)
+            dst_id, _ = await self.xunlei.resolve_folder(dst, create=True)
+        except Exception:
+            return False
+        child = await self.xunlei.find_child(src_id, task.get("name") or "")
+        if not child or not child.get("id"):
+            renamed = ""
+            mapping = renames_of(task)
+            if mapping:
+                renamed = next(iter(mapping.values())).split("/")[-1]
+            if renamed:
+                child = await self.xunlei.find_child(src_id, renamed)
+        if not child or not child.get("id"):
+            return False
+        try:
+            await self.xunlei.move_file(child["id"], dst_id)
+            return True
+        except Exception:
+            return False
 
     async def _find_nested(self, parent_id: str, relative: str) -> dict[str, Any] | None:
         parts = [part for part in relative.replace("\\", "/").split("/") if part]

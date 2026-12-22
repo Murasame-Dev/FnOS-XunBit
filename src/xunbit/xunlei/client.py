@@ -302,6 +302,15 @@ class XunleiClient:
     async def rename_file(self, file_id: str, name: str) -> dict[str, Any]:
         return await self._patch(f"/drive/v1/files/{file_id}", {"id": file_id, "name": name, "space": self.target})
 
+    async def move_file(self, file_id: str, parent_id: str) -> dict[str, Any]:
+        await self.ensure_ready()
+        return await self._request(
+            "PATCH",
+            f"/drive/v1/files/{file_id}",
+            params={"space": self.target},
+            json_body={"id": file_id, "parent_id": parent_id, "space": self.target},
+        )
+
     async def find_child(self, parent_id: str, name: str) -> dict[str, Any] | None:
         data = await self._get(
             "/drive/v1/files",

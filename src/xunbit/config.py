@@ -39,6 +39,8 @@ class Settings(BaseModel):
     qbit_api_key: str = Field(default_factory=new_api_key)
 
     default_save_path: str = "/应用文件/xunlei/downloads"
+    temp_path_enabled: bool = False
+    temp_path: str = ""
     path_map_from: str = ""
     path_map_to: str = ""
 
