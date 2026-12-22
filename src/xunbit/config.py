@@ -44,6 +44,8 @@ class Settings(BaseModel):
     path_map_from: str = ""
     path_map_to: str = ""
     dir_maps: list[dict[str, str]] = Field(default_factory=list)
+    traffic_limit_enabled: bool = False
+    traffic_threshold_gb: float = 1.0
 
     @property
     def db_path(self) -> Path:

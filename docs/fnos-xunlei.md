@@ -50,6 +50,7 @@ fnOS：`1.2.1202`，主机名 `Lsrl-Test`
   - RealPath：`/var/apps/xunlei/shares/downloads/`
 - 还可能出现团队文件等映射后的下载根目录，例如 `/存储空间1/团队文件/影视文件/`
 - 提交任务时应使用 AliasPath 一侧的迅雷目录；原始 RealPath 或 `/vol...` 路径需要先做目录映射
+- 剩余高速下载流量来自 `GET /flow/v1/about?scene=DownloadUrl` 的 `limit`/`usage`，剩余值为 `limit - usage`
 - 建目录：`POST /drive/v1/files`，body 含 `parent_id`、`name`、`space`、`kind=drive#folder`
 - 删文件/目录：`DELETE /drive/v1/files/{id}?space=...`
 

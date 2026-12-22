@@ -146,6 +146,13 @@ def is_under(path: str, root: str) -> bool:
     return bool(current and base and (current == base or current.startswith(base + "/")))
 
 
+def parse_traffic(limit: Any, usage: Any) -> dict[str, int]:
+    total = max(int(float(limit or 0)), 0)
+    used = max(int(float(usage or 0)), 0)
+    remaining = max(total - used, 0) if total else 0
+    return {"limit": total, "usage": used, "remaining": remaining}
+
+
 def xunlei_progress(task: dict[str, Any]) -> tuple[float, int, int, int]:
     progress_obj = task.get("progress")
     percent = 0.0

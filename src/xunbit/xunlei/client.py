@@ -10,6 +10,7 @@ import httpx
 from xunbit.eventlog import error as log_error
 from xunbit.eventlog import info as log_info
 from xunbit.fnos.client import FnosClient, FnosError
+from xunbit.mapping import parse_traffic
 
 UIAUTH_RE = re.compile(r'function uiauth\(value\)\{\s*return\s*"([^"]+)"')
 CGI_CANDIDATES = (
@@ -115,6 +116,17 @@ class XunleiClient:
         )
         self.download_roots = data.get("files") or []
         return self.download_roots
+
+    async def get_traffic(self) -> dict[str, Any]:
+        await self.ensure_ready()
+        data = await self._get("/flow/v1/about", {"scene": "DownloadUrl"})
+        traffic = parse_traffic(data.get("limit"), data.get("usage"))
+        traffic["source"] = "flow"
+        traffic["enabled"] = bool(data.get("enabled"))
+        if traffic["limit"] or traffic["usage"] or data.get("enabled"):
+            return traffic
+        log_error("traffic", "未能读取迅雷高速下载剩余流量", payload=data)
+        return {"limit": 0, "usage": 0, "remaining": 0, "source": "flow", "enabled": False}
 
     async def list_children(self, parent_id: str) -> list[dict[str, Any]]:
         data = await self._get(

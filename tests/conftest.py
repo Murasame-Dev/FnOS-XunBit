@@ -24,6 +24,8 @@ def write_test_config(tmp_path: Path, monkeypatch, **overrides) -> Path:
         "path_map_from": "",
         "path_map_to": "",
         "dir_maps": [],
+        "traffic_limit_enabled": False,
+        "traffic_threshold_gb": 1,
     }
     payload.update(overrides)
     path = tmp_path / "config.json"

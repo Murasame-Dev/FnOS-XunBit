@@ -1,13 +1,25 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import {
+  ActivityIcon,
+  CheckCircle2Icon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   DownloadIcon,
+  FolderIcon,
+  GaugeIcon,
+  HardDriveIcon,
+  KeyRoundIcon,
   PauseIcon,
   PlayIcon,
   PlusIcon,
   RefreshCwIcon,
   ScrollTextIcon,
+  SearchIcon,
+  ServerIcon,
   SettingsIcon,
+  ShieldIcon,
   Trash2Icon,
+  UserIcon,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -75,6 +87,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -90,7 +103,38 @@ function formatBytes(value: number) {
     size /= 1024
     index += 1
   }
-  return `${size.toFixed(index === 0 ? 0 : 1)} ${units[index]}`
+  const digits = index === 0 ? 0 : index >= 3 ? 0 : 1
+  return `${size.toFixed(digits)} ${units[index]}`
+}
+
+function formatTrafficGb(value: number) {
+  return `${(Math.max(value, 0) / 1024 ** 3).toFixed(2)} GB`
+}
+
+function formatTrafficDetail(traffic?: { remaining?: number; usage?: number; limit?: number }) {
+  const remaining = formatTrafficGb(traffic?.remaining || 0)
+  const usage = formatTrafficGb(traffic?.usage || 0)
+  const limit = formatTrafficGb(traffic?.limit || 0)
+  return `剩余 ${remaining}，已用 ${usage}，总额 ${limit}`
+}
+
+function StateBadge({ state }: { state: string }) {
+  const icon =
+    state === "downloading" || state === "queuedDL" || state === "metaDL" ? (
+      <ActivityIcon />
+    ) : state === "error" ? (
+      <ShieldIcon />
+    ) : state === "stoppedDL" ? (
+      <PauseIcon />
+    ) : (
+      <CheckCircle2Icon />
+    )
+  return (
+    <Badge variant={state === "error" ? "destructive" : "secondary"}>
+      {icon}
+      {stateLabel(state)}
+    </Badge>
+  )
 }
 
 function stateLabel(state: string) {
@@ -246,11 +290,22 @@ export default function App() {
             </SidebarGroup>
           </SidebarContent>
           <SidebarFooter className="px-3 py-3">
-            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>{status?.connected ? status.device_name || "迅雷已连接" : "迅雷未连接"}</span>
-              <Badge variant={status?.connected ? "secondary" : "outline"}>
-                {status?.connected ? "在线" : "离线"}
-              </Badge>
+            <div className="flex flex-col gap-2 text-xs text-muted-foreground">
+              <div className="flex items-center justify-between gap-2">
+                <span>{status?.connected ? status.device_name || "迅雷已连接" : "迅雷未连接"}</span>
+                <Badge variant={status?.connected ? "secondary" : "outline"}>
+                  {status?.connected ? "在线" : "离线"}
+                </Badge>
+              </div>
+              <div className="flex flex-col gap-1">
+                <span className="inline-flex items-center gap-1">
+                  <GaugeIcon className="size-3.5" />
+                  流量
+                </span>
+                <span className={status?.traffic_blocked ? "text-destructive" : ""}>
+                  {status?.connected ? formatTrafficDetail(status.traffic) : "未知"}
+                </span>
+              </div>
             </div>
           </SidebarFooter>
         </Sidebar>
@@ -282,6 +337,14 @@ export default function App() {
             </Button>
           </header>
           <main className="flex flex-1 flex-col gap-4 p-4">
+            {status?.traffic_blocked ? (
+              <Alert>
+                <AlertTitle>剩余流量低于阈值</AlertTitle>
+                <AlertDescription>
+                  当前{formatTrafficDetail(status.traffic)}，已停止接收新的下载请求，并暂停进行中的任务。
+                </AlertDescription>
+              </Alert>
+            ) : null}
             {status && !status.connected ? (
               <Alert>
                 <AlertTitle>
@@ -481,6 +544,27 @@ function TasksView({
   onAdd: () => void
   onRefresh: () => Promise<void>
 }) {
+  const [query, setQuery] = useState("")
+  const [page, setPage] = useState(1)
+  const pageSize = 20
+  const filtered = useMemo(() => {
+    const keyword = query.trim().toLowerCase()
+    if (!keyword) return tasks
+    return tasks.filter((task) =>
+      [task.name, task.hash, task.save_path, task.category, task.tags, stateLabel(task.state)]
+        .join(" ")
+        .toLowerCase()
+        .includes(keyword)
+    )
+  }, [query, tasks])
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
+  const currentPage = Math.min(page, pageCount)
+  const visible = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+
+  useEffect(() => {
+    setPage(1)
+  }, [query])
+
   if (loading) {
     return (
       <div className="flex flex-col gap-3">
@@ -495,19 +579,28 @@ function TasksView({
       <div className="grid gap-3 md:grid-cols-3">
         <Card size="sm">
           <CardHeader>
-            <CardDescription>全部任务</CardDescription>
+            <CardDescription className="flex items-center gap-1.5">
+              <DownloadIcon className="size-3.5" />
+              全部任务
+            </CardDescription>
             <CardTitle>{tasks.length}</CardTitle>
           </CardHeader>
         </Card>
         <Card size="sm">
           <CardHeader>
-            <CardDescription>进行中</CardDescription>
+            <CardDescription className="flex items-center gap-1.5">
+              <ActivityIcon className="size-3.5" />
+              进行中
+            </CardDescription>
             <CardTitle>{activeCount}</CardTitle>
           </CardHeader>
         </Card>
         <Card size="sm">
           <CardHeader>
-            <CardDescription>已完成</CardDescription>
+            <CardDescription className="flex items-center gap-1.5">
+              <CheckCircle2Icon className="size-3.5" />
+              已完成
+            </CardDescription>
             <CardTitle>{tasks.filter((task) => task.progress >= 1).length}</CardTitle>
           </CardHeader>
         </Card>
@@ -531,49 +624,123 @@ function TasksView({
       ) : (
         <Card>
           <CardHeader>
-            <CardTitle>任务列表</CardTitle>
-            <CardDescription>点击一行查看文件和操作。</CardDescription>
+            <CardTitle className="flex items-center gap-2">
+              <DownloadIcon className="size-4" />
+              任务列表
+            </CardTitle>
+            <CardDescription>点击一行查看文件和操作。每页最多显示 20 个任务。</CardDescription>
           </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>名称</TableHead>
-                  <TableHead>状态</TableHead>
-                  <TableHead>进度</TableHead>
-                  <TableHead>速度</TableHead>
-                  <TableHead>保存位置</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {tasks.map((task) => (
-                  <TableRow key={task.hash} className="cursor-pointer" onClick={() => onSelect(task)}>
-                    <TableCell className="max-w-72 truncate font-medium">{task.name}</TableCell>
-                    <TableCell>
-                      <Badge variant={task.state === "error" ? "destructive" : "secondary"}>
-                        {stateLabel(task.state)}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="min-w-36">
-                      <div className="flex flex-col gap-1">
-                        <Progress value={Math.round(task.progress * 100)} />
-                        <span className="text-xs text-muted-foreground">
-                          {Math.round(task.progress * 100)}%
-                        </span>
-                      </div>
-                    </TableCell>
-                    <TableCell>{formatBytes(task.dlspeed)}/s</TableCell>
-                    <TableCell className="max-w-56 truncate">{task.save_path}</TableCell>
+          <CardContent className="flex flex-col gap-3">
+            <div className="relative">
+              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="搜索名称、状态、保存位置或标签"
+                className="pl-8"
+              />
+            </div>
+            {visible.length === 0 ? (
+              <div className="rounded-md border px-3 py-8 text-center text-sm text-muted-foreground">
+                没有匹配的任务
+              </div>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>
+                      <span className="inline-flex items-center gap-1.5">
+                        <DownloadIcon className="size-3.5" />
+                        名称
+                      </span>
+                    </TableHead>
+                    <TableHead>
+                      <span className="inline-flex items-center gap-1.5">
+                        <ActivityIcon className="size-3.5" />
+                        状态
+                      </span>
+                    </TableHead>
+                    <TableHead>进度</TableHead>
+                    <TableHead>
+                      <span className="inline-flex items-center gap-1.5">
+                        <GaugeIcon className="size-3.5" />
+                        速度
+                      </span>
+                    </TableHead>
+                    <TableHead>
+                      <span className="inline-flex items-center gap-1.5">
+                        <FolderIcon className="size-3.5" />
+                        保存位置
+                      </span>
+                    </TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {visible.map((task) => (
+                    <TableRow key={task.hash} className="cursor-pointer" onClick={() => onSelect(task)}>
+                      <TableCell className="max-w-72 truncate font-medium">
+                        <span className="inline-flex items-center gap-1.5">
+                          <DownloadIcon className="size-3.5 text-muted-foreground" />
+                          {task.name}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        <StateBadge state={task.state} />
+                      </TableCell>
+                      <TableCell className="min-w-36">
+                        <div className="flex flex-col gap-1">
+                          <Progress value={Math.round(task.progress * 100)} />
+                          <span className="text-xs text-muted-foreground">
+                            {Math.round(task.progress * 100)}%
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <span className="inline-flex items-center gap-1.5">
+                          <GaugeIcon className="size-3.5 text-muted-foreground" />
+                          {formatBytes(task.dlspeed)}/s
+                        </span>
+                      </TableCell>
+                      <TableCell className="max-w-56 truncate">
+                        <span className="inline-flex items-center gap-1.5">
+                          <FolderIcon className="size-3.5 text-muted-foreground" />
+                          {task.save_path}
+                        </span>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
           </CardContent>
-          <CardFooter>
+          <CardFooter className="flex flex-wrap items-center justify-between gap-2">
             <Button variant="outline" onClick={() => void onRefresh()}>
               <RefreshCwIcon data-icon="inline-start" />
               同步迅雷状态
             </Button>
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <span>
+                {filtered.length} 个任务，第 {currentPage}/{pageCount} 页
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={currentPage <= 1}
+                onClick={() => setPage((value) => Math.max(1, value - 1))}
+              >
+                <ChevronLeftIcon data-icon="inline-start" />
+                上一页
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={currentPage >= pageCount}
+                onClick={() => setPage((value) => Math.min(pageCount, value + 1))}
+              >
+                下一页
+                <ChevronRightIcon data-icon="inline-end" />
+              </Button>
+            </div>
           </CardFooter>
         </Card>
       )}
@@ -704,6 +871,8 @@ function SettingsView({
     temp_path: settings.temp_path,
     path_map_from: settings.path_map_from,
     path_map_to: settings.path_map_to,
+    traffic_limit_enabled: settings.traffic_limit_enabled,
+    traffic_threshold_gb: settings.traffic_threshold_gb,
   })
   const [dirMaps, setDirMaps] = useState<DirMap[]>(settings.dir_maps || [])
   const [saving, setSaving] = useState(false)
@@ -745,13 +914,39 @@ function SettingsView({
     <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
       <Card>
         <CardHeader>
-          <CardTitle>飞牛与 qBittorrent</CardTitle>
-          <CardDescription>ANI-RSS 使用下方 ApiKey 连接本服务。</CardDescription>
+          <CardTitle className="flex items-center gap-2">
+            <SettingsIcon className="size-4" />
+            设置
+          </CardTitle>
+          <CardDescription>按分区修改连接、下载、映射和接口配置。</CardDescription>
         </CardHeader>
         <CardContent>
+          <Tabs defaultValue="account">
+            <TabsList className="mb-4 flex h-auto w-full flex-wrap">
+              <TabsTrigger value="account">
+                <UserIcon />
+                账号连接
+              </TabsTrigger>
+              <TabsTrigger value="download">
+                <HardDriveIcon />
+                下载与流量
+              </TabsTrigger>
+              <TabsTrigger value="mapping">
+                <FolderIcon />
+                目录映射
+              </TabsTrigger>
+              <TabsTrigger value="api">
+                <KeyRoundIcon />
+                接口密钥
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="account">
           <FieldGroup>
             <Field>
-              <FieldLabel>外观</FieldLabel>
+              <FieldLabel className="flex items-center gap-1.5">
+                <SettingsIcon className="size-3.5" />
+                外观
+              </FieldLabel>
               <div className="flex flex-wrap gap-2">
                 <Button
                   type="button"
@@ -881,6 +1076,10 @@ function SettingsView({
                 onChange={(event) => setForm({ ...form, ui_pass: event.target.value })}
               />
             </Field>
+          </FieldGroup>
+            </TabsContent>
+            <TabsContent value="api">
+          <FieldGroup>
             <Field>
               <FieldLabel htmlFor="qbit_user">qBittorrent 账号</FieldLabel>
               <Input
@@ -926,6 +1125,10 @@ function SettingsView({
               </div>
               <FieldDescription>ANI-RSS 要求以 qbt_ 开头。本地只保存哈希，明文只在生成时显示一次。</FieldDescription>
             </Field>
+          </FieldGroup>
+            </TabsContent>
+            <TabsContent value="download">
+          <FieldGroup>
             <Field>
               <FieldLabel htmlFor="default_save_path">默认保存位置</FieldLabel>
               <Input
@@ -959,6 +1162,41 @@ function SettingsView({
                 </FieldDescription>
               </Field>
             ) : null}
+            <Field orientation="horizontal">
+              <Switch
+                id="traffic_limit_enabled"
+                checked={form.traffic_limit_enabled}
+                onCheckedChange={(checked) => setForm({ ...form, traffic_limit_enabled: checked })}
+              />
+              <FieldLabel htmlFor="traffic_limit_enabled">流量低于阈值时停止下载</FieldLabel>
+            </Field>
+            {form.traffic_limit_enabled ? (
+              <Field>
+                <FieldLabel htmlFor="traffic_threshold_gb">剩余流量阈值（GB）</FieldLabel>
+                <Input
+                  id="traffic_threshold_gb"
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={form.traffic_threshold_gb}
+                  onChange={(event) =>
+                    setForm({ ...form, traffic_threshold_gb: Number(event.target.value) || 0 })
+                  }
+                />
+                <FieldDescription>
+                  当前{status?.connected ? formatTrafficDetail(status.traffic) : "剩余流量未知"}
+                  。低于该阈值后会拒绝新的下载请求，并暂停进行中的任务。
+                </FieldDescription>
+              </Field>
+            ) : (
+              <FieldDescription>
+                当前{status?.connected ? formatTrafficDetail(status.traffic) : "剩余流量未知"}。
+              </FieldDescription>
+            )}
+          </FieldGroup>
+            </TabsContent>
+            <TabsContent value="mapping">
+          <FieldGroup>
             <Field>
               <FieldLabel htmlFor="path_map_from">路径映射来源</FieldLabel>
               <Input
@@ -1044,6 +1282,8 @@ function SettingsView({
               </div>
             </Field>
           </FieldGroup>
+            </TabsContent>
+          </Tabs>
         </CardContent>
         <CardFooter>
           <Button disabled={saving} onClick={() => void save()}>
@@ -1053,17 +1293,36 @@ function SettingsView({
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle>当前连接</CardTitle>
-          <CardDescription>用于确认迅雷设备和下载根目录。</CardDescription>
+          <CardTitle className="flex items-center gap-2">
+            <ServerIcon className="size-4" />
+            当前连接
+          </CardTitle>
+          <CardDescription>用于确认迅雷设备、剩余流量和下载根目录。</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <div className="flex flex-col gap-1">
-            <span className="text-muted-foreground">设备</span>
+            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+              <ServerIcon className="size-3.5" />
+              设备
+            </span>
             <span>{status?.device_name || "未连接"}</span>
           </div>
           <Separator />
           <div className="flex flex-col gap-1">
-            <span className="text-muted-foreground">下载根目录</span>
+            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+              <GaugeIcon className="size-3.5" />
+              剩余流量
+            </span>
+            <span>
+              {status?.connected ? formatTrafficDetail(status.traffic) : "未知"}
+            </span>
+          </div>
+          <Separator />
+          <div className="flex flex-col gap-1">
+            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+              <FolderIcon className="size-3.5" />
+              下载根目录
+            </span>
             {(status?.roots || []).length === 0 ? (
               <span>暂无</span>
             ) : (

@@ -42,6 +42,8 @@ class SettingsPayload(BaseModel):
     path_map_from: str = ""
     path_map_to: str = ""
     dir_maps: list[dict[str, str]] = []
+    traffic_limit_enabled: bool = False
+    traffic_threshold_gb: float = 1.0
 
 
 class SetupPayload(BaseModel):
@@ -133,6 +135,8 @@ async def ui_settings(request: Request) -> dict[str, Any]:
         "path_map_from": settings.path_map_from,
         "path_map_to": settings.path_map_to,
         "dir_maps": settings.dir_maps,
+        "traffic_limit_enabled": settings.traffic_limit_enabled,
+        "traffic_threshold_gb": settings.traffic_threshold_gb,
         "port": settings.xunbit_port,
     }
 
@@ -160,6 +164,8 @@ async def ui_save_settings(payload: SettingsPayload, request: Request) -> dict[s
                 for item in payload.dir_maps
                 if str(item.get("original") or "").strip() and str(item.get("xunlei") or "").strip()
             ],
+            "traffic_limit_enabled": payload.traffic_limit_enabled,
+            "traffic_threshold_gb": max(float(payload.traffic_threshold_gb or 0), 0),
         }
     )
     if payload.fnos_pass:

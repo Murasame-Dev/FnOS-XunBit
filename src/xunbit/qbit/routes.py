@@ -355,28 +355,34 @@ async def torrents_add(
         data = await upload.read()
         if not data:
             continue
-        await service.add_torrent_bytes(
-            data,
-            filename=getattr(upload, "filename", "") or "",
-            save_path=save_path,
-            category=category,
-            tags=tags,
-            paused=paused,
-            rename=rename,
-            extra=extra,
-        )
+        try:
+            await service.add_torrent_bytes(
+                data,
+                filename=getattr(upload, "filename", "") or "",
+                save_path=save_path,
+                category=category,
+                tags=tags,
+                paused=paused,
+                rename=rename,
+                extra=extra,
+            )
+        except Exception:
+            return PlainTextResponse("Fails.")
         added += 1
 
     for url in [line.strip() for line in urls.splitlines() if line.strip()]:
-        await service.add_url(
-            url,
-            save_path=save_path,
-            category=category,
-            tags=tags,
-            paused=paused,
-            rename=rename,
-            extra=extra,
-        )
+        try:
+            await service.add_url(
+                url,
+                save_path=save_path,
+                category=category,
+                tags=tags,
+                paused=paused,
+                rename=rename,
+                extra=extra,
+            )
+        except Exception:
+            return PlainTextResponse("Fails.")
         added += 1
 
     if added == 0:
@@ -551,7 +557,9 @@ async def torrents_start(request: Request, service: DownloadService = Depends(ge
     hashes = _hashes(params.get("hashes"), service)
     try:
         await service.start(hashes)
-    except Exception:
+    except Exception as exc:
+        if "剩余流量" in str(exc):
+            return PlainTextResponse("Fails.", status_code=409)
         for infohash in hashes:
             if service.store.get_task(infohash):
                 service.store.update_task(infohash, paused=0, error="")

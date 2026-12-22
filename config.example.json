@@ -18,5 +18,7 @@
   "temp_path": "",
   "path_map_from": "",
   "path_map_to": "",
-  "dir_maps": []
+  "dir_maps": [],
+  "traffic_limit_enabled": false,
+  "traffic_threshold_gb": 1
 }

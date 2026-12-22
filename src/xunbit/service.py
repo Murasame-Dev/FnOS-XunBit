@@ -108,6 +108,8 @@ class DownloadService:
             "target": "",
             "roots": [],
             "error": "",
+            "traffic": {"limit": 0, "usage": 0, "remaining": 0, "source": ""},
+            "traffic_blocked": False,
         }
         if self.fnos.twofa_setup_required:
             info["error"] = "请先在飞牛网页完成两步验证绑定后再连接。"
@@ -120,6 +122,8 @@ class DownloadService:
             info["twofa_required"] = False
             info["twofa_setup_required"] = False
             roots = await self.xunlei.list_roots()
+            traffic = await self.xunlei.get_traffic()
+            blocked = await self._traffic_blocked(traffic)
             info.update(
                 {
                     "connected": True,
@@ -134,6 +138,8 @@ class DownloadService:
                         }
                         for item in roots
                     ],
+                    "traffic": traffic,
+                    "traffic_blocked": blocked,
                 }
             )
         except FnosTwoFASetupRequired as exc:
@@ -162,6 +168,7 @@ class DownloadService:
         rename: str = "",
         extra: dict[str, Any] | None = None,
     ) -> str:
+        await self.ensure_traffic_allowed()
         meta = parse_torrent(data)
         infohash = meta.infohash
         if filename:
@@ -202,6 +209,7 @@ class DownloadService:
         preferred_hash: str = "",
         extra: dict[str, Any] | None = None,
     ) -> str:
+        await self.ensure_traffic_allowed()
         url = url.strip()
         if url.startswith("http://") or url.startswith("https://"):
             data = await self._download_torrent(url)
@@ -271,6 +279,7 @@ class DownloadService:
         task = self.store.get_task(infohash)
         if not task:
             raise XunleiError("任务不存在")
+        await self.ensure_traffic_allowed()
         if task.get("submitted") and task.get("xunlei_id"):
             await self.xunlei.operate_task(task["xunlei_id"], "PHASE_TYPE_RUNNING", task.get("xunlei_type") or "user#download-url")
             self.store.update_task(infohash, paused=0, state="downloading")
@@ -399,6 +408,8 @@ class DownloadService:
         except Exception as exc:
             log_warning("xunlei", "同步迅雷任务列表失败", error=str(exc))
             return
+        if await self._traffic_blocked():
+            await self._pause_for_traffic(remote_tasks)
         by_id = {item.get("id"): item for item in remote_tasks}
         by_hash = {
             str((item.get("params") or {}).get("info_hash") or "").lower(): item
@@ -587,6 +598,56 @@ class DownloadService:
         source = task.get("download_path") or ""
         dest = task.get("save_path") or self.settings.default_save_path
         return bool(source) and normalize_path(source) != normalize_path(dest)
+
+    def _traffic_threshold_bytes(self) -> int:
+        return max(int(float(self.settings.traffic_threshold_gb or 0) * 1024 * 1024 * 1024), 0)
+
+    async def _traffic_blocked(self, traffic: dict[str, Any] | None = None) -> bool:
+        if not self.settings.traffic_limit_enabled:
+            return False
+        try:
+            current = traffic or await self.xunlei.get_traffic()
+        except Exception as exc:
+            log_warning("traffic", "读取迅雷剩余流量失败", error=str(exc))
+            return False
+        remaining = int(current.get("remaining") or 0)
+        blocked = remaining < self._traffic_threshold_bytes()
+        return blocked
+
+    async def ensure_traffic_allowed(self) -> None:
+        if not self.settings.traffic_limit_enabled:
+            return
+        traffic = await self.xunlei.get_traffic()
+        remaining = int(traffic.get("remaining") or 0)
+        threshold = self._traffic_threshold_bytes()
+        if remaining < threshold:
+            log_error(
+                "traffic",
+                "剩余流量低于阈值，已拒绝下载请求",
+                remaining=remaining,
+                threshold=threshold,
+                limit=traffic.get("limit"),
+                usage=traffic.get("usage"),
+            )
+            raise XunleiError("迅雷剩余流量低于阈值，已停止接收下载请求")
+
+    async def _pause_for_traffic(self, remote_tasks: list[dict[str, Any]]) -> None:
+        running = [
+            item
+            for item in remote_tasks
+            if item.get("phase") in {"PHASE_TYPE_RUNNING", "PHASE_TYPE_PENDING"}
+        ]
+        if not running:
+            return
+        log_warning("traffic", "剩余流量低于阈值，正在暂停进行中的下载", count=len(running))
+        for remote in running:
+            task_id = remote.get("id")
+            if not task_id:
+                continue
+            try:
+                await self.xunlei.operate_task(task_id, "PHASE_TYPE_PAUSED", remote.get("type") or "user#download-url")
+            except Exception as exc:
+                log_error("traffic", "暂停下载失败", task_id=task_id, error=str(exc))
 
     def _dir_maps(self) -> list[dict[str, str]]:
         rules: list[dict[str, str]] = []

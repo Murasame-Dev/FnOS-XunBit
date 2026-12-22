@@ -7,6 +7,8 @@ export type Status = {
   error: string
   listen: string
   roots: { id: string; name: string; alias?: string; real?: string }[]
+  traffic?: { limit: number; usage: number; remaining: number; source?: string }
+  traffic_blocked?: boolean
 }
 
 export type DirMap = {
@@ -40,6 +42,8 @@ export type Settings = {
   path_map_from: string
   path_map_to: string
   dir_maps: DirMap[]
+  traffic_limit_enabled: boolean
+  traffic_threshold_gb: number
   port: number
 }
 

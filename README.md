@@ -1,11 +1,11 @@
 # XunBit
 
-把飞牛 fnOS 官方迅雷包装成 qBittorrent WebAPI，方便 ANI-RSS 直接投递下载任务。
+把飞牛 fnOS 官方迅雷包装成 qBittorrent WebAPI，让现有的 qBittorrent 客户端和管理工具可以直接对接迅雷下载。
 
 ## 能力
 
-- 兼容 ANI-RSS 使用的 qBittorrent API：Bearer `qbt_` Key、`app/version`、`app/preferences`、`app/setPreferences`、`torrents/add`、`info`、`files`、`filePrio`、`renameFile`、`start`、`delete`、`addTags`、`setAutoManagement`、`setSavePath`
-- 补齐常用 qBittorrent WebAPI：分类/标签、路径、限速、trackers、`sync/maindata`、`transfer/*`，以及 RSS/Search 空实现
+- 兼容常用 qBittorrent WebAPI：Bearer `qbt_` Key、`app/version`、`app/preferences`、`app/setPreferences`、`torrents/add`、`info`、`files`、`filePrio`、`renameFile`、`start`、`delete`、`addTags`、`setAutoManagement`、`setSavePath`
+- 补齐分类/标签、路径、限速、trackers、`sync/maindata`、`transfer/*`，以及 RSS/Search 空实现
 - 支持 `.torrent`、磁力链、指定保存路径
 - 支持临时下载位置：迅雷先写入临时目录，完成后由 XunBit 通过飞牛 `file.mv` 移到最终保存位置
 - 暂停添加后改文件优先级，再开始下载
@@ -13,6 +13,7 @@
 - 支持飞牛两步验证：设置里打开「此账号使用双重验证」并填入密钥
 - 首次启动进入 Get Started，只设置登录用的账号密码；之后操作前需要登录
 - 管理台密码、qBittorrent 密码和 ApiKey 在本地只保存哈希
+- 显示迅雷高速下载流量明细；可设置阈值，低于阈值后拒绝新的下载请求并暂停进行中的任务
 
 ## 启动
 
@@ -52,9 +53,9 @@ docker compose up -d
 
 `docker-compose.yml` 使用 `ghcr.io/murasame-dev/fnos-xunbit:latest`。
 
-## 对接 ANI-RSS
+## 对接 qBittorrent 客户端
 
-1. 下载工具选择 qBittorrent
+1. 客户端类型选择 qBittorrent
 2. 地址填写 `http://<XunBit主机>:8080`
 3. ApiKey 填写初次引导或管理台重新生成时显示的 `qbt_...`
 4. 迅雷实际写入路径需在下载根目录内，例如 `/应用文件/xunlei/downloads/...`
@@ -62,7 +63,7 @@ docker compose up -d
 
 最终保存位置可以是飞牛账号能写入的路径，例如 `/vol1/1001/番剧`。下载完成后 XunBit 会把文件从临时目录移过去。当前登录的飞牛账号需要对临时目录和最终目录都有写权限。
 
-如果 ANI-RSS 使用 `/Media/...`，在管理台设置路径映射：
+如果客户端使用 `/Media/...` 这类外部路径，可在管理台设置路径映射：
 
 - `path_map_from=/Media`
 - `path_map_to=/vol1/1001/Media` 或 `/应用文件/xunlei/downloads`

@@ -1,4 +1,4 @@
-from xunbit.mapping import apply_dir_maps, is_under, map_path, qbit_state, to_fnos_path, to_xunlei_path
+from xunbit.mapping import apply_dir_maps, is_under, map_path, parse_traffic, qbit_state, to_fnos_path, to_xunlei_path
 from xunbit.torrent import bencode, build_magnet, hash_from_magnet, parse_torrent
 
 
@@ -81,6 +81,13 @@ def test_dir_maps_convert_original_path_to_xunlei_alias() -> None:
         )
         == "/vol1/团队文件/影视文件/番剧"
     )
+
+
+def test_parse_traffic_remaining() -> None:
+    traffic = parse_traffic("2147483648000", "4407657857")
+    assert traffic["limit"] == 2147483648000
+    assert traffic["usage"] == 4407657857
+    assert traffic["remaining"] == 2147483648000 - 4407657857
 
 
 def test_qbit_state_paused_local() -> None:
