@@ -1,0 +1,12 @@
+services:
+  xunbit:
+    image: ghcr.io/murasame-dev/fnos-xunbit:latest
+    container_name: xunbit
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./config.json:/config/config.json
+      - ./data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

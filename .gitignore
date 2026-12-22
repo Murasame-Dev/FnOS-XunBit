@@ -1,7 +1,7 @@
 # secrets and runtime data
 .env
 .env.*
-!.env.example
+config.json
 data/
 *.log
 

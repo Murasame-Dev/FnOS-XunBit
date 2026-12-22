@@ -2,14 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from xunbit.config import Settings, get_settings, reload_settings
+from xunbit.config import Settings, get_settings, reload_settings, save_settings
 from xunbit.fnos.client import FnosError, OTP_RE, parse_totp_secret
 from xunbit.service import DownloadService
 from xunbit.store import files_of, renames_of
@@ -38,37 +37,6 @@ class TwoFAPayload(BaseModel):
 
 def _service(request: Request) -> DownloadService:
     return request.app.state.service
-
-
-def _env_value(value: object) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    text = "" if value is None else str(value)
-    if any(ch in text for ch in " \t#\"'\\$"):
-        return json.dumps(text, ensure_ascii=False)
-    return text
-
-
-def _write_env(settings: Settings) -> None:
-    env_path = Path(".env")
-    lines = [
-        f"XUNBIT_HOST={_env_value(settings.xunbit_host)}",
-        f"XUNBIT_PORT={_env_value(settings.xunbit_port)}",
-        f"XUNBIT_DATA_DIR={_env_value(settings.xunbit_data_dir.as_posix())}",
-        f"FNOS_URL={_env_value(settings.fnos_url)}",
-        f"FNOS_USER={_env_value(settings.fnos_user)}",
-        f"FNOS_PASS={_env_value(settings.fnos_pass)}",
-        f"FNOS_TWOFA={_env_value(settings.fnos_twofa)}",
-        f"FNOS_TOTP_SECRET={_env_value(settings.fnos_totp_secret)}",
-        f"QBIT_USER={_env_value(settings.qbit_user)}",
-        f"QBIT_PASS={_env_value(settings.qbit_pass)}",
-        f"QBIT_API_KEY={_env_value(settings.qbit_api_key)}",
-        f"DEFAULT_SAVE_PATH={_env_value(settings.default_save_path)}",
-        f"PATH_MAP_FROM={_env_value(settings.path_map_from)}",
-        f"PATH_MAP_TO={_env_value(settings.path_map_to)}",
-        "",
-    ]
-    env_path.write_text("\n".join(lines), encoding="utf-8")
 
 
 @router.get("/status")
@@ -122,7 +90,7 @@ async def ui_save_settings(payload: SettingsPayload, request: Request) -> dict[s
         data["fnos_totp_secret"] = parse_totp_secret(payload.fnos_totp_secret)
     data["fnos_otp"] = ""
     settings = Settings(**data)
-    _write_env(settings)
+    save_settings(settings)
     reload_settings()
     _service(request).apply_settings(get_settings())
     return await ui_settings(request)

@@ -1,0 +1,16 @@
+{
+  "xunbit_host": "0.0.0.0",
+  "xunbit_port": 8080,
+  "xunbit_data_dir": "./data",
+  "fnos_url": "http://127.0.0.1:5666",
+  "fnos_user": "",
+  "fnos_pass": "",
+  "fnos_twofa": false,
+  "fnos_totp_secret": "",
+  "qbit_user": "admin",
+  "qbit_pass": "adminadmin",
+  "qbit_api_key": "",
+  "default_save_path": "/应用文件/xunlei/downloads",
+  "path_map_from": "",
+  "path_map_to": ""
+}

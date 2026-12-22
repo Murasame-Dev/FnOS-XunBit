@@ -17,11 +17,9 @@ def _torrent_bytes() -> bytes:
 
 
 def test_anirss_paused_torrent_flow(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("XUNBIT_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("QBIT_API_KEY", "qbt_testkeytestkeytestkey12")
-    from xunbit.config import reload_settings
+    from conftest import write_test_config
 
-    reload_settings()
+    write_test_config(tmp_path, monkeypatch)
     app = create_app()
     headers = {"Authorization": "Bearer qbt_testkeytestkeytestkey12"}
     with TestClient(app) as client:

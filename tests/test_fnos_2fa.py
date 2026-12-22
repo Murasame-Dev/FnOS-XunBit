@@ -226,13 +226,9 @@ async def test_non_twofa_login_and_session_resume(tmp_path: Path, monkeypatch, r
 
 
 def test_verify_endpoint_rejects_short_code(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("XUNBIT_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("QBIT_API_KEY", "qbt_testkeytestkeytestkey12")
-    monkeypatch.setenv("FNOS_USER", "")
-    monkeypatch.setenv("FNOS_PASS", "")
-    from xunbit.config import reload_settings
+    from conftest import write_test_config
 
-    reload_settings()
+    write_test_config(tmp_path, monkeypatch)
     app = create_app()
     with TestClient(app) as client:
         response = client.post("/api/ui/2fa/verify", json={"code": "12"})

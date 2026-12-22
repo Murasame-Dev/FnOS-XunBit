@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -56,7 +57,7 @@ def create_app() -> FastAPI:
             return PlainTextResponse(str(exc), status_code=502)
         return JSONResponse({"detail": str(exc)}, status_code=502)
 
-    frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    frontend_dist = _frontend_dist()
     if frontend_dist.exists():
         app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="assets")
 
@@ -70,6 +71,19 @@ def create_app() -> FastAPI:
             return FileResponse(frontend_dist / "index.html")
 
     return app
+
+
+def _frontend_dist() -> Path:
+    override = os.environ.get("XUNBIT_FRONTEND_DIST", "").strip()
+    candidates = [
+        Path(override) if override else None,
+        Path.cwd() / "frontend" / "dist",
+        Path(__file__).resolve().parents[2] / "frontend" / "dist",
+    ]
+    for candidate in candidates:
+        if candidate and candidate.exists():
+            return candidate
+    return Path.cwd() / "frontend" / "dist"
 
 
 app = create_app()
