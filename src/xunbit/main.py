@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+
+from xunbit.fnos.client import FnosError
+from xunbit.xunlei.client import XunleiError
+
+from xunbit.config import get_settings
+from xunbit.qbit.routes import router as qbit_router
+from xunbit.service import DownloadService
+from xunbit.store import Store
+from xunbit.ui_routes import router as ui_router
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    store = Store(settings.db_path)
+    if not store.list_categories().get("ani-rss"):
+        store.save_category("ani-rss", settings.default_save_path)
+    service = DownloadService(settings, store)
+    app.state.service = service
+    try:
+        yield
+    finally:
+        await service.close()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="XunBit", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.include_router(qbit_router)
+    app.include_router(ui_router)
+
+    @app.exception_handler(XunleiError)
+    async def xunlei_error_handler(request: Request, exc: XunleiError):
+        if request.url.path.startswith("/api/v2/"):
+            return PlainTextResponse(str(exc), status_code=409)
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+
+    @app.exception_handler(FnosError)
+    async def fnos_error_handler(request: Request, exc: FnosError):
+        if request.url.path.startswith("/api/v2/"):
+            return PlainTextResponse(str(exc), status_code=502)
+        return JSONResponse({"detail": str(exc)}, status_code=502)
+
+    frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    if frontend_dist.exists():
+        app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="assets")
+
+        @app.get("/{full_path:path}")
+        async def spa(full_path: str):
+            if full_path.startswith("api/"):
+                return FileResponse(frontend_dist / "index.html")
+            candidate = frontend_dist / full_path
+            if full_path and candidate.exists() and candidate.is_file():
+                return FileResponse(candidate)
+            return FileResponse(frontend_dist / "index.html")
+
+    return app
+
+
+app = create_app()
+
+
+def run() -> None:
+    import uvicorn
+
+    settings = get_settings()
+    uvicorn.run("xunbit.main:app", host=settings.xunbit_host, port=settings.xunbit_port, reload=False)

@@ -1,0 +1,36 @@
+# secrets and runtime data
+.env
+.env.*
+!.env.example
+data/
+*.log
+
+# python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# tooling / OS
+.uv/
+.cache/
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+*.swp
+*~
